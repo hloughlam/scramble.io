@@ -52,6 +52,11 @@ function fail(code: ErrorCode, message: string): RoomError {
   return { ok: false, code, message };
 }
 
+/**
+ * Synchronous room actor. Mutations run to completion on the Node event
+ * loop, so WebSocket handlers and grace timers cannot interleave inside a
+ * method. An explicit FIFO queue is unnecessary until a mutation awaits.
+ */
 export class Room {
   readonly id: string;
   readonly code: string;
@@ -302,9 +307,11 @@ export class Room {
       return;
     }
 
-    // Playing: competitors and spectators both keep their seat after grace.
-    // Spectators were not given a distinct disconnect rule; this matches
-    // reserved active-game identity and is flagged for product review.
+    if (player.role === "spectator") {
+      this.removeSpectator(player);
+      return;
+    }
+
     if (player.id === this.hostPlayerId) {
       this.transferHost();
     }
@@ -312,6 +319,13 @@ export class Room {
       this.expire();
       return;
     }
+    this.publish();
+  }
+
+  private removeSpectator(player: RoomPlayer): void {
+    this.players.delete(player.id);
+    this.cancelGrace(player.id);
+    this.onPlayerRemoved(player.id);
     this.publish();
   }
 

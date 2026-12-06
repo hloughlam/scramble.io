@@ -234,18 +234,43 @@ test("room expires when no connected competitor remains after grace", () => {
   assert.equal(room.onReconnect(host.id).ok, false);
 });
 
-test("playing spectator remains after grace and can late-resume", () => {
+test("playing spectator reconnects within grace", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
-  const spectator = join("s1", "Spec");
-  assert.equal(spectator.ok, true);
+  assert.equal(join("s1", "Spec").ok, true);
   room.onDisconnect("s1");
-  clock.advance(DISCONNECT_GRACE_MS);
-  assert.equal(room.getPlayer("s1")?.connected, false);
-  assert.equal(room.getPlayer("s1")?.role, "spectator");
+  clock.advance(DISCONNECT_GRACE_MS - 1);
   assert.equal(room.onReconnect("s1").ok, true);
   assert.equal(room.getPlayer("s1")?.connected, true);
+  assert.equal(room.getPlayer("s1")?.role, "spectator");
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.ok(room.getPlayer("s1"));
+});
+
+test("playing spectator is removed after grace and slot is freed", () => {
+  const { room, host, join, clock, removed } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  for (let i = 0; i < 8; i++) {
+    assert.equal(join(`s${i}`, `Spec${i}`).ok, true);
+  }
+  assert.equal(join("extra", "Extra").ok, false);
+  room.onDisconnect("s0");
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.equal(room.getPlayer("s0"), undefined);
+  assert.deepEqual(removed, ["s0"]);
+  const late = room.onReconnect("s0");
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  const replacement = join("new", "Spec0");
+  assert.equal(replacement.ok, true);
+  if (replacement.ok) {
+    assert.equal(replacement.value.role, "spectator");
+    assert.notEqual(replacement.value.id, "s0");
+  }
 });
 
 test("spectators cannot become host", () => {

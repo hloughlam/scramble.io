@@ -86,6 +86,46 @@ test("lobby late resume after 45s fails and join creates a new player", () => {
   }
 });
 
+test("playing spectator token is revoked after grace and cannot reclaim", () => {
+  const { rooms, clock, sessions } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const joined = rooms.join(created.value.code, "Blair");
+  assert.ok(joined.ok);
+  if (!joined.ok) {
+    return;
+  }
+  assert.equal(created.value.room.startGame(created.value.playerId).ok, true);
+  const spectator = rooms.join(created.value.code, "Spec");
+  assert.ok(spectator.ok);
+  if (!spectator.ok) {
+    return;
+  }
+  const token = spectator.value.token;
+  const oldId = spectator.value.playerId;
+  rooms.disconnect(oldId);
+  clock.advance(DISCONNECT_GRACE_MS - 1);
+  const withinGrace = rooms.resume(token);
+  assert.equal(withinGrace.ok, true);
+  rooms.disconnect(oldId);
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.equal(sessions.lookup(token), undefined);
+  const late = rooms.resume(token);
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  const again = rooms.join(created.value.code, "Spec");
+  assert.equal(again.ok, true);
+  if (again.ok) {
+    assert.notEqual(again.value.playerId, oldId);
+    assert.equal(again.value.room.getPlayer(again.value.playerId)?.role, "spectator");
+  }
+});
+
 test("active late resume after 45s restores the same playerId", () => {
   const { rooms, clock } = setup();
   const created = rooms.create("Ada");
