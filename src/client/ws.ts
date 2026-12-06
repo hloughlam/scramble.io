@@ -1,5 +1,6 @@
 import {
   parseServerMessage,
+  type ClientMessage,
   type ServerMessage,
 } from "../shared/protocol.js";
 
@@ -10,10 +11,6 @@ export function websocketUrl(): string {
 
 export function connect(onMessage: (message: ServerMessage) => void): WebSocket {
   const socket = new WebSocket(websocketUrl());
-
-  socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({ type: "ping" }));
-  });
 
   socket.addEventListener("message", (event) => {
     if (typeof event.data !== "string") {
@@ -26,4 +23,10 @@ export function connect(onMessage: (message: ServerMessage) => void): WebSocket 
   });
 
   return socket;
+}
+
+export function send(socket: WebSocket, message: ClientMessage): void {
+  if (socket.readyState === socket.OPEN) {
+    socket.send(JSON.stringify(message));
+  }
 }

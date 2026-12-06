@@ -8,5 +8,6 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src/client", "src/shared"]
+  "include": ["src/client", "src/shared"],
+  "exclude": ["src/**/*.test.ts"]
 }

@@ -1,64 +1,300 @@
-import { useEffect, useState } from "react";
-import type { ServerMessage } from "../shared/protocol.js";
-import { connect } from "./ws.js";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  MAX_ROUNDS,
+  MIN_COMPETITORS,
+  MIN_ROUNDS,
+} from "../shared/constants.js";
+import type { RoomSnapshot, ServerMessage } from "../shared/protocol.js";
+import { clearSession, loadSession, saveSession } from "./session.js";
+import { connect, send } from "./ws.js";
 
-type Status = "connecting" | "connected" | "restarting" | "closed";
+type SocketStatus = "connecting" | "open" | "replaced" | "restarting" | "closed";
 
 export function App() {
-  const [status, setStatus] = useState<Status>("connecting");
-  const [lastMessage, setLastMessage] = useState<ServerMessage | null>(null);
-  const [serverNow, setServerNow] = useState<number | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const codeRef = useRef("");
+  const [status, setStatus] = useState<SocketStatus>("connecting");
+  const [error, setError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
+  const [nickname, setNickname] = useState("");
+  const [code, setCode] = useState("");
+  const [roundCount, setRoundCount] = useState(5);
+  codeRef.current = code;
 
   useEffect(() => {
     const socket = connect((message) => {
-      setLastMessage(message);
-      if (message.type === "connected") {
-        setStatus("connected");
-      }
-      if (message.type === "pong") {
-        setStatus("connected");
-        setServerNow(message.serverNow);
-      }
-      if (message.type === "server_restarting") {
-        setStatus("restarting");
-      }
+      applyMessage(message, {
+        setError,
+        setSnapshot,
+        setRoundCount,
+        setStatus,
+        setCode,
+        codeRef,
+      });
     });
-
+    socketRef.current = socket;
+    socket.addEventListener("open", () => {
+      setStatus("open");
+      send(socket, { type: "ping" });
+    });
     socket.addEventListener("close", () => {
-      setStatus((current) => (current === "restarting" ? current : "closed"));
+      setStatus((current) =>
+        current === "replaced" || current === "restarting" ? current : "closed",
+      );
     });
-
     return () => {
       socket.close();
     };
   }, []);
 
+  function onCreate(): void {
+    const current = socketRef.current;
+    if (!current) {
+      return;
+    }
+    setError(null);
+    send(current, { type: "create_room", nickname });
+  }
+
+  function onJoin(): void {
+    const current = socketRef.current;
+    if (!current) {
+      return;
+    }
+    setError(null);
+    const stored = loadSession(code);
+    if (stored) {
+      send(current, { type: "resume", token: stored.token });
+      return;
+    }
+    send(current, { type: "join_room", code, nickname });
+  }
+
+  function onStart(): void {
+    const current = socketRef.current;
+    if (current) {
+      send(current, { type: "start_game" });
+    }
+  }
+
+  function onSaveRounds(): void {
+    const current = socketRef.current;
+    if (current) {
+      send(current, { type: "update_settings", roundCount });
+    }
+  }
+
+  if (status === "replaced") {
+    return (
+      <Shell title="Playing in another tab">
+        <p className="text-sm text-zinc-600">
+          This room is open in another browser tab. Close this tab or refresh
+          to take over again.
+        </p>
+      </Shell>
+    );
+  }
+
+  if (status === "restarting" || status === "closed") {
+    return (
+      <Shell title={status === "restarting" ? "Server restarting" : "Disconnected"}>
+        <p className="text-sm text-zinc-600">Refresh the page to reconnect.</p>
+      </Shell>
+    );
+  }
+
+  if (snapshot) {
+    return (
+      <Lobby
+        snapshot={snapshot}
+        error={error}
+        roundCount={roundCount}
+        onRoundCount={setRoundCount}
+        onSaveRounds={onSaveRounds}
+        onStart={onStart}
+      />
+    );
+  }
+
+  return (
+    <Shell title="scramble.io">
+      <p className="text-sm text-zinc-500">Create a room or join with a code.</p>
+      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      <label className="grid gap-1 text-sm">
+        <span className="text-zinc-500">Nickname</span>
+        <input
+          className="rounded-md border border-zinc-300 px-3 py-2"
+          value={nickname}
+          onChange={(event) => setNickname(event.target.value)}
+          maxLength={32}
+        />
+      </label>
+      <button
+        className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white"
+        type="button"
+        onClick={onCreate}
+        disabled={status !== "open"}
+      >
+        Create room
+      </button>
+      <div className="flex gap-2">
+        <input
+          className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-2 uppercase"
+          placeholder="Room code"
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+        />
+        <button
+          className="rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium"
+          type="button"
+          onClick={onJoin}
+          disabled={status !== "open"}
+        >
+          Join
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+function applyMessage(
+  message: ServerMessage,
+  handlers: {
+    setError: (value: string | null) => void;
+    setSnapshot: (value: RoomSnapshot) => void;
+    setRoundCount: (value: number) => void;
+    setStatus: (value: SocketStatus) => void;
+    setCode: (value: string) => void;
+    codeRef: { current: string };
+  },
+): void {
+  switch (message.type) {
+    case "error":
+      handlers.setError(message.message);
+      if (message.code === "resume_failed" && handlers.codeRef.current.trim()) {
+        clearSession(handlers.codeRef.current);
+      }
+      break;
+    case "session_granted":
+      saveSession({
+        token: message.token,
+        playerId: message.playerId,
+        code: message.code,
+      });
+      handlers.setCode(message.code);
+      handlers.setError(null);
+      break;
+    case "room_snapshot":
+      handlers.setSnapshot(message);
+      handlers.setRoundCount(message.room.roundCount);
+      handlers.setError(null);
+      break;
+    case "session_replaced":
+      handlers.setStatus("replaced");
+      break;
+    case "server_restarting":
+      handlers.setStatus("restarting");
+      break;
+    default:
+      break;
+  }
+}
+
+function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6">
-      <div>
-        <p className="text-sm text-zinc-500">Phase 0 scaffold</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
-          scramble.io
-        </h1>
-      </div>
-      <dl className="grid gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm">
-        <div className="flex justify-between gap-4">
-          <dt className="text-zinc-500">WebSocket</dt>
-          <dd className="font-medium text-zinc-900">{status}</dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-zinc-500">Last message</dt>
-          <dd className="font-medium text-zinc-900">
-            {lastMessage?.type ?? "—"}
-          </dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-zinc-500">Server time</dt>
-          <dd className="font-medium text-zinc-900">
-            {serverNow ?? "—"}
-          </dd>
-        </div>
-      </dl>
+      <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{title}</h1>
+      {children}
     </main>
+  );
+}
+
+function Lobby({
+  snapshot,
+  error,
+  roundCount,
+  onRoundCount,
+  onSaveRounds,
+  onStart,
+}: {
+  snapshot: RoomSnapshot;
+  error: string | null;
+  roundCount: number;
+  onRoundCount: (value: number) => void;
+  onSaveRounds: () => void;
+  onStart: () => void;
+}) {
+  const you = snapshot.room.players.find(
+    (player) => player.playerId === snapshot.you.playerId,
+  );
+  const connectedCompetitors = snapshot.room.players.filter(
+    (player) => player.role === "competitor" && player.connected,
+  ).length;
+  const canStart =
+    Boolean(you?.isHost) &&
+    snapshot.room.phase === "lobby" &&
+    connectedCompetitors >= MIN_COMPETITORS;
+
+  return (
+    <Shell title={`Room ${snapshot.room.code}`}>
+      <p className="text-sm text-zinc-500">
+        {snapshot.room.phase === "lobby"
+          ? "Waiting in the lobby."
+          : "Game in progress. Rounds start in a later phase."}
+      </p>
+      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200">
+        {snapshot.room.players.map((player) => (
+          <li
+            key={player.playerId}
+            className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+          >
+            <span className={player.connected ? "text-zinc-900" : "text-zinc-400"}>
+              {player.nickname}
+              {player.playerId === snapshot.you.playerId ? " (you)" : ""}
+            </span>
+            <span className="text-zinc-500">
+              {player.isHost ? "host · " : ""}
+              {player.role}
+              {player.connected ? "" : " · away"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {you?.isHost && snapshot.room.phase === "lobby" ? (
+        <div className="flex items-end gap-2">
+          <label className="grid flex-1 gap-1 text-sm">
+            <span className="text-zinc-500">Rounds</span>
+            <input
+              className="rounded-md border border-zinc-300 px-3 py-2"
+              type="number"
+              min={MIN_ROUNDS}
+              max={MAX_ROUNDS}
+              value={roundCount}
+              onChange={(event) => onRoundCount(Number(event.target.value))}
+            />
+          </label>
+          <button
+            className="rounded-md border border-zinc-300 px-3 py-2 text-sm"
+            type="button"
+            onClick={onSaveRounds}
+          >
+            Save
+          </button>
+        </div>
+      ) : (
+        <p className="text-sm text-zinc-500">{snapshot.room.roundCount} rounds</p>
+      )}
+      {you?.isHost && snapshot.room.phase === "lobby" ? (
+        <button
+          className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white disabled:bg-zinc-400"
+          type="button"
+          onClick={onStart}
+          disabled={!canStart}
+        >
+          Start game
+        </button>
+      ) : null}
+    </Shell>
   );
 }

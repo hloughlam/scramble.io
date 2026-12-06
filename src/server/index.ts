@@ -1,12 +1,5 @@
-import { createAdaptorServer } from "@hono/node-server";
 import type { Server } from "node:http";
-import { createApp } from "./http.js";
-import {
-  attachWebSockets,
-  broadcast,
-  closeAll,
-  stopAccepting,
-} from "./ws.js";
+import { createRuntime, listen } from "./runtime.js";
 
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -15,10 +8,10 @@ if (!Number.isFinite(port) || port <= 0) {
   throw new Error(`Invalid PORT: ${process.env.PORT}`);
 }
 
-const server = createAdaptorServer({ fetch: createApp().fetch }) as Server;
-attachWebSockets(server);
+const runtime = createRuntime();
+const server: Server = listen(runtime, port, host);
 
-server.listen(port, host, () => {
+server.on("listening", () => {
   console.log(`listening on http://${host}:${port}`);
 });
 
@@ -30,11 +23,11 @@ function shutdown(signal: string): void {
   }
   shuttingDown = true;
   console.log(`received ${signal}, shutting down`);
-  stopAccepting();
-  broadcast({ type: "server_restarting" });
+  runtime.stopAccepting();
+  runtime.broadcast({ type: "server_restarting" });
 
   setTimeout(() => {
-    closeAll();
+    runtime.closeAll();
     server.close((error) => {
       process.exit(error ? 1 : 0);
     });

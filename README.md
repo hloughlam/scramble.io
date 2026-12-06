@@ -1,6 +1,6 @@
 # scramble.io
 
-Real-time multiplayer word game. Phase 0 is the application scaffold only.
+Real-time multiplayer word game. Phase 1 adds rooms, lobby, and sessions.
 
 ## Scripts
 
@@ -8,6 +8,7 @@ Real-time multiplayer word game. Phase 0 is the application scaffold only.
 npm install
 npm run dev        # Vite client + Node server (proxied)
 npm run typecheck
+npm test
 npm run build
 npm start          # production server (serves dist/client)
 ```
