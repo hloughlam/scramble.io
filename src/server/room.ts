@@ -302,6 +302,9 @@ export class Room {
       return;
     }
 
+    // Playing: competitors and spectators both keep their seat after grace.
+    // Spectators were not given a distinct disconnect rule; this matches
+    // reserved active-game identity and is flagged for product review.
     if (player.id === this.hostPlayerId) {
       this.transferHost();
     }

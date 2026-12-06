@@ -49,19 +49,12 @@ export function createSocketHub() {
 
     const boundId = playerBySocket.get(socket);
 
-    if (message.type === "resume") {
-      const result = rooms.resume(message.token);
-      if (!result.ok) {
-        send(socket, { type: "error", code: result.code, message: result.message });
-        return;
-      }
-      bind(socket, result.value.playerId);
-      result.value.room.sendSnapshot(result.value.playerId);
-      return;
-    }
-
     if (boundId) {
-      if (message.type === "create_room" || message.type === "join_room") {
+      if (
+        message.type === "create_room" ||
+        message.type === "join_room" ||
+        message.type === "resume"
+      ) {
         send(socket, {
           type: "error",
           code: "already_in_room",
@@ -91,6 +84,17 @@ export function createSocketHub() {
           send(socket, { type: "error", code: result.code, message: result.message });
         }
       }
+      return;
+    }
+
+    if (message.type === "resume") {
+      const result = rooms.resume(message.token);
+      if (!result.ok) {
+        send(socket, { type: "error", code: result.code, message: result.message });
+        return;
+      }
+      bind(socket, result.value.playerId);
+      result.value.room.sendSnapshot(result.value.playerId);
       return;
     }
 

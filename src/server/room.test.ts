@@ -234,6 +234,20 @@ test("room expires when no connected competitor remains after grace", () => {
   assert.equal(room.onReconnect(host.id).ok, false);
 });
 
+test("playing spectator remains after grace and can late-resume", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  const spectator = join("s1", "Spec");
+  assert.equal(spectator.ok, true);
+  room.onDisconnect("s1");
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.equal(room.getPlayer("s1")?.connected, false);
+  assert.equal(room.getPlayer("s1")?.role, "spectator");
+  assert.equal(room.onReconnect("s1").ok, true);
+  assert.equal(room.getPlayer("s1")?.connected, true);
+});
+
 test("spectators cannot become host", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
