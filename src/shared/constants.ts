@@ -12,3 +12,6 @@ export const MAX_NICKNAME_LENGTH = 32;
 export const MAX_GUESS_LENGTH = 80;
 export const MOTION_MS = 30_000;
 export const REVEAL_MS = 4_000;
+export const BOARD_COLUMNS = 16;
+export const BOARD_CELL_SIZE = 36;
+export const BOARD_CELL_GAP = 4;

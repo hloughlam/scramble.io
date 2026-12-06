@@ -10,7 +10,12 @@ import {
   MOTION_MS,
   REVEAL_MS,
 } from "../shared/constants.js";
-import { layoutAnswer, scrambleLetters, type BoardSlot } from "../shared/layout.js";
+import {
+  assignHomes,
+  layoutAnswer,
+  scrambleLetters,
+  type BoardSlot,
+} from "../shared/layout.js";
 import { normalizeAnswer, parseNickname } from "../shared/normalize.js";
 import type {
   ErrorCode,
@@ -77,8 +82,10 @@ export class Room {
   private expired = false;
   private motionStartedAt: number | null = null;
   private revealStartedAt: number | null = null;
+  private solvedAt: number | null = null;
   private answerDisplay: string | null = null;
   private letters: string[] = [];
+  private homes: number[] = [];
   private slots: BoardSlot[] = [];
   private usedPromptIds: string[] = [];
   private winnerPlayerId: string | null = null;
@@ -301,7 +308,11 @@ export class Room {
         room.skipUnlockedAt = this.motionStartedAt + MOTION_MS;
       }
       room.letters = this.letters;
+      room.homes = this.homes;
       room.slots = this.slots;
+      if (this.solvedAt !== null) {
+        room.solvedAt = this.solvedAt;
+      }
     }
     if (this.phase === "revealing" || this.phase === "results") {
       if (this.answerDisplay !== null) {
@@ -339,6 +350,7 @@ export class Room {
     this.phase = "playing";
     this.motionStartedAt = this.clock.now();
     this.revealStartedAt = null;
+    this.solvedAt = null;
     this.winnerPlayerId = null;
     this.revealReason = null;
     this.clearRevealTimer();
@@ -348,6 +360,7 @@ export class Room {
     const layout = layoutAnswer(prompt.answerDisplay);
     this.slots = layout.slots;
     this.letters = this.shuffleLetters(layout.letters);
+    this.homes = assignHomes(layout.letters, this.letters);
     this.roundGuesses.clear();
     for (const player of this.competitors()) {
       this.roundGuesses.set(player.id, "unused");
@@ -360,6 +373,7 @@ export class Room {
     this.revealStartedAt = this.clock.now();
     this.revealReason = reason;
     this.winnerPlayerId = winnerId;
+    this.solvedAt = this.revealStartedAt;
     if (winnerId) {
       const winner = this.players.get(winnerId);
       if (winner) {
