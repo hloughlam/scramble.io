@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeRoomCode, parseNickname } from "./normalize.js";
+import { normalizeAnswer, normalizeRoomCode, parseNickname } from "./normalize.js";
 
 test("parseNickname trims and rejects empty names", () => {
   assert.equal(parseNickname("  "), null);
@@ -21,4 +21,13 @@ test("parseNickname rejects names longer than 32 characters", () => {
 
 test("normalizeRoomCode uppercases and trims", () => {
   assert.equal(normalizeRoomCode(" abcd "), "ABCD");
+});
+
+test("normalizeAnswer matches Don't and dont", () => {
+  assert.equal(normalizeAnswer("Don't"), normalizeAnswer("dont"));
+  assert.equal(normalizeAnswer("  Don't   Panic  "), "dont panic");
+});
+
+test("normalizeAnswer does not fold accents", () => {
+  assert.notEqual(normalizeAnswer("cafe"), normalizeAnswer("café"));
 });

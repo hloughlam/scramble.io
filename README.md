@@ -1,6 +1,6 @@
 # scramble.io
 
-Real-time multiplayer word game. Phase 1 adds rooms, lobby, and sessions.
+Real-time multiplayer word game. Phase 2 adds the referee: guesses, scoring, skip, and reveal.
 
 ## Scripts
 
@@ -25,8 +25,18 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 ## Disconnect after 45 seconds
 
 - **Lobby competitor:** removed. Seat and nickname are released. The session token cannot resume; they must join again.
-- **Playing competitor:** seat, nickname, score, and token stay reserved until the room ends. They can late-resume. A forfeited guess is a later-phase rule.
+- **Playing competitor:** seat, nickname, score, and token stay reserved until the room ends. They can late-resume. An unused guess for the current round is forfeited when grace expires.
 - **Playing spectator:** kept for 45 seconds, then removed. Nickname and spectator slot are released and the token is revoked. `resume` then fails; they may rejoin with the room code as a new spectator. They never become competitors or hosts.
+
+## Play
+
+- One guess per competitor per round. A wrong guess is out for that round.
+- First correct guess scores +1. Later correct guesses are too late.
+- If every remaining guess is wrong or forfeited, the round reveals with 0 points.
+- Host skip is locked until 30 seconds after the round starts, then allowed even if unused guesses remain (0 points).
+- Playing snapshots include scrambled letters and frozen slots, never `answer` / `answerDisplay`.
+- Matching: case, trim, collapse space, ignore punctuation; accents must match (`Don't` = `dont`, `cafe` ≠ `café`).
+- Letter motion interpolation is a later phase; skip still uses the 30s gate.
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
 

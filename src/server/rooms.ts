@@ -7,6 +7,7 @@ import {
 import { normalizeRoomCode } from "../shared/normalize.js";
 import type { ErrorCode } from "../shared/protocol.js";
 import type { Clock } from "./clock.js";
+import { createPromptSampler } from "./content.js";
 import { createHostPlayer, Room, type RoomResult } from "./room.js";
 import type { SessionStore } from "./sessions.js";
 
@@ -21,6 +22,7 @@ type RoomsHooks = {
   clock: Clock;
   sessions: SessionStore;
   emitTo: (playerId: string, message: import("../shared/protocol.js").ServerMessage) => void;
+  nextPrompt?: (usedIds: readonly string[]) => import("./content.js").Prompt;
 };
 
 function fail(code: ErrorCode, message: string): RoomResult<never> {
@@ -35,11 +37,14 @@ export class RoomRegistry {
   private readonly clock: Clock;
   private readonly sessions: SessionStore;
   private readonly emitTo: RoomsHooks["emitTo"];
+  private readonly nextPrompt: (usedIds: readonly string[]) => import("./content.js").Prompt;
 
   constructor(hooks: RoomsHooks) {
     this.clock = hooks.clock;
     this.sessions = hooks.sessions;
     this.emitTo = hooks.emitTo;
+    const sampler = createPromptSampler();
+    this.nextPrompt = hooks.nextPrompt ?? ((usedIds) => sampler.next(usedIds));
   }
 
   getByPlayer(playerId: string): Room | undefined {
@@ -65,6 +70,7 @@ export class RoomRegistry {
         this.playerRoom.delete(removedId);
         this.sessions.revokeByPlayer(removedId);
       },
+      nextPrompt: this.nextPrompt,
     });
     this.rooms.set(id, room);
     this.roomsByCode.set(code, room);

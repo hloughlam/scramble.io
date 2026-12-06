@@ -4,6 +4,7 @@ import {
   MIN_COMPETITORS,
   MIN_ROUNDS,
 } from "../shared/constants.js";
+import type { BoardSlot } from "../shared/layout.js";
 import type { RoomSnapshot, ServerMessage } from "../shared/protocol.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send } from "./ws.js";
@@ -84,6 +85,20 @@ export function App() {
     }
   }
 
+  function onGuess(text: string): void {
+    const current = socketRef.current;
+    if (current) {
+      send(current, { type: "submit_guess", text });
+    }
+  }
+
+  function onSkip(): void {
+    const current = socketRef.current;
+    if (current) {
+      send(current, { type: "skip_round" });
+    }
+  }
+
   if (status === "replaced") {
     return (
       <Shell title="Playing in another tab">
@@ -103,7 +118,7 @@ export function App() {
     );
   }
 
-  if (snapshot) {
+  if (snapshot && snapshot.room.phase === "lobby") {
     return (
       <Lobby
         snapshot={snapshot}
@@ -113,6 +128,12 @@ export function App() {
         onSaveRounds={onSaveRounds}
         onStart={onStart}
       />
+    );
+  }
+
+  if (snapshot) {
+    return (
+      <Game snapshot={snapshot} error={error} onGuess={onGuess} onSkip={onSkip} />
     );
   }
 
@@ -202,7 +223,7 @@ function applyMessage(
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6">
+    <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 px-6 py-10">
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">{title}</h1>
       {children}
     </main>
@@ -237,30 +258,9 @@ function Lobby({
 
   return (
     <Shell title={`Room ${snapshot.room.code}`}>
-      <p className="text-sm text-zinc-500">
-        {snapshot.room.phase === "lobby"
-          ? "Waiting in the lobby."
-          : "Game in progress. Rounds start in a later phase."}
-      </p>
+      <p className="text-sm text-zinc-500">Waiting in the lobby.</p>
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
-      <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200">
-        {snapshot.room.players.map((player) => (
-          <li
-            key={player.playerId}
-            className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-          >
-            <span className={player.connected ? "text-zinc-900" : "text-zinc-400"}>
-              {player.nickname}
-              {player.playerId === snapshot.you.playerId ? " (you)" : ""}
-            </span>
-            <span className="text-zinc-500">
-              {player.isHost ? "host · " : ""}
-              {player.role}
-              {player.connected ? "" : " · away"}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <PlayerList snapshot={snapshot} />
       {you?.isHost && snapshot.room.phase === "lobby" ? (
         <div className="flex items-end gap-2">
           <label className="grid flex-1 gap-1 text-sm">
@@ -297,4 +297,190 @@ function Lobby({
       ) : null}
     </Shell>
   );
+}
+
+function Game({
+  snapshot,
+  error,
+  onGuess,
+  onSkip,
+}: {
+  snapshot: RoomSnapshot;
+  error: string | null;
+  onGuess: (text: string) => void;
+  onSkip: () => void;
+}) {
+  const [guess, setGuess] = useState("");
+  const remainingMs =
+    snapshot.room.phase === "playing" && snapshot.room.skipUnlockedAt != null
+      ? snapshot.room.skipUnlockedAt - snapshot.serverNow
+      : null;
+  const skipUnlocked = useUnlocked(remainingMs);
+  const you = snapshot.room.players.find(
+    (player) => player.playerId === snapshot.you.playerId,
+  );
+
+  useEffect(() => {
+    setGuess("");
+  }, [snapshot.room.roundIndex, snapshot.room.phase]);
+
+  const title =
+    snapshot.room.phase === "results"
+      ? "Game over"
+      : snapshot.room.phase === "revealing"
+        ? "Answer"
+        : `Round ${snapshot.room.roundIndex} of ${snapshot.room.roundCount}`;
+
+  return (
+    <Shell title={title}>
+      <p className="text-sm text-zinc-500">Room {snapshot.room.code}</p>
+      {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      {snapshot.room.phase !== "results" ? (
+        <Board letters={snapshot.room.letters ?? []} slots={snapshot.room.slots ?? []} />
+      ) : null}
+      {snapshot.room.phase === "revealing" || snapshot.room.phase === "results" ? (
+        <RevealBanner snapshot={snapshot} />
+      ) : null}
+      {snapshot.you.canGuess ? (
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onGuess(guess);
+          }}
+        >
+          <input
+            className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-2"
+            value={guess}
+            onChange={(event) => setGuess(event.target.value)}
+            maxLength={80}
+            placeholder="Your guess"
+            autoComplete="off"
+          />
+          <button
+            className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white"
+            type="submit"
+          >
+            Guess
+          </button>
+        </form>
+      ) : null}
+      {you?.role === "competitor" &&
+      snapshot.room.phase === "playing" &&
+      !snapshot.you.canGuess ? (
+        <p className="text-sm text-zinc-500">You are out this round.</p>
+      ) : null}
+      {you?.role === "spectator" ? (
+        <p className="text-sm text-zinc-500">You are spectating. No guessing.</p>
+      ) : null}
+      {you?.isHost && snapshot.room.phase === "playing" ? (
+        <button
+          className="rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium disabled:text-zinc-400"
+          type="button"
+          onClick={onSkip}
+          disabled={!skipUnlocked}
+        >
+          {skipUnlocked ? "Skip round" : "Skip after letters finish moving"}
+        </button>
+      ) : null}
+      <PlayerList snapshot={snapshot} />
+    </Shell>
+  );
+}
+
+function RevealBanner({ snapshot }: { snapshot: RoomSnapshot }) {
+  const winner = snapshot.room.players.find(
+    (player) => player.playerId === snapshot.room.winnerPlayerId,
+  );
+  const reason =
+    snapshot.room.revealReason === "solved" && winner
+      ? `${winner.nickname} scored +1`
+      : snapshot.room.revealReason === "skipped"
+        ? "Host skipped. No points this round."
+        : "No one got it. No points this round.";
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3">
+      {snapshot.room.answerDisplay ? (
+        <p className="text-lg font-semibold text-zinc-900">{snapshot.room.answerDisplay}</p>
+      ) : null}
+      <p className="text-sm text-zinc-600">{reason}</p>
+    </div>
+  );
+}
+
+function Board({ letters, slots }: { letters: string[]; slots: BoardSlot[] }) {
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-1">
+        {slots.map((slot, index) =>
+          slot.type === "frozen" ? (
+            <span key={`frozen-${index}`} className="px-0.5 text-lg text-zinc-400">
+              {slot.char === " " ? "\u00A0" : slot.char}
+            </span>
+          ) : (
+            <span
+              key={`slot-${index}`}
+              className="inline-flex h-9 w-7 items-center justify-center rounded border border-zinc-300 bg-white"
+            />
+          ),
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {letters.map((letter, index) => (
+          <span
+            key={`letter-${index}`}
+            className="inline-flex h-9 w-7 items-center justify-center rounded bg-zinc-900 text-sm font-semibold text-white"
+          >
+            {letter}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlayerList({ snapshot }: { snapshot: RoomSnapshot }) {
+  return (
+    <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200">
+      {snapshot.room.players.map((player) => (
+        <li
+          key={player.playerId}
+          className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+        >
+          <span className={player.connected ? "text-zinc-900" : "text-zinc-400"}>
+            {player.nickname}
+            {player.playerId === snapshot.you.playerId ? " (you)" : ""}
+          </span>
+          <span className="text-zinc-500">
+            {player.score}
+            {player.isHost ? " · host" : ""}
+            {player.role === "spectator" ? " · spectator" : ""}
+            {player.roundGuess === "wrong" || player.roundGuess === "forfeited"
+              ? " · out"
+              : ""}
+            {player.roundGuess === "correct" ? " · solved" : ""}
+            {player.connected ? "" : " · away"}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function useUnlocked(remainingMs: number | null): boolean {
+  const [unlocked, setUnlocked] = useState(remainingMs !== null && remainingMs <= 0);
+  useEffect(() => {
+    if (remainingMs === null) {
+      setUnlocked(false);
+      return;
+    }
+    if (remainingMs <= 0) {
+      setUnlocked(true);
+      return;
+    }
+    setUnlocked(false);
+    const timer = window.setTimeout(() => setUnlocked(true), remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [remainingMs]);
+  return unlocked;
 }

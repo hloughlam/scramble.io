@@ -9,3 +9,6 @@ export const MIN_ROUNDS = 1;
 export const MAX_ROUNDS = 20;
 export const DEFAULT_ROUNDS = 5;
 export const MAX_NICKNAME_LENGTH = 32;
+export const MAX_GUESS_LENGTH = 80;
+export const MOTION_MS = 30_000;
+export const REVEAL_MS = 4_000;

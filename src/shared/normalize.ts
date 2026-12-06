@@ -19,3 +19,12 @@ export function parseNickname(raw: string): ParsedNickname | null {
 export function normalizeRoomCode(raw: string): string {
   return raw.trim().toUpperCase();
 }
+
+export function normalizeAnswer(raw: string): string {
+  return raw
+    .normalize("NFC")
+    .toLocaleLowerCase("en")
+    .replace(/[^\p{L}\p{N}\s]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}

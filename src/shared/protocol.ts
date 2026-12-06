@@ -1,5 +1,9 @@
+import type { BoardSlot } from "./layout.js";
+
 export type PlayerRole = "competitor" | "spectator";
-export type RoomPhase = "lobby" | "playing";
+export type RoomPhase = "lobby" | "playing" | "revealing" | "results";
+export type RoundGuess = "unused" | "wrong" | "correct" | "forfeited";
+export type RevealReason = "solved" | "skipped" | "exhausted";
 
 export type ErrorCode =
   | "invalid_nickname"
@@ -13,7 +17,12 @@ export type ErrorCode =
   | "invalid_settings"
   | "too_few_players"
   | "already_started"
-  | "resume_failed";
+  | "resume_failed"
+  | "already_guessed"
+  | "not_playing"
+  | "skip_locked"
+  | "guess_not_allowed"
+  | "invalid_guess";
 
 export type ClientMessage =
   | { type: "ping" }
@@ -21,7 +30,9 @@ export type ClientMessage =
   | { type: "join_room"; code: string; nickname: string }
   | { type: "resume"; token: string }
   | { type: "update_settings"; roundCount: number }
-  | { type: "start_game" };
+  | { type: "start_game" }
+  | { type: "submit_guess"; text: string }
+  | { type: "skip_round" };
 
 export type PlayerView = {
   playerId: string;
@@ -30,6 +41,7 @@ export type PlayerView = {
   isHost: boolean;
   connected: boolean;
   score: number;
+  roundGuess: RoundGuess | null;
 };
 
 export type RoomView = {
@@ -37,7 +49,16 @@ export type RoomView = {
   phase: RoomPhase;
   hostPlayerId: string;
   roundCount: number;
+  roundIndex: number;
   players: PlayerView[];
+  motionStartedAt?: number;
+  skipUnlockedAt?: number;
+  revealEndsAt?: number;
+  letters?: string[];
+  slots?: BoardSlot[];
+  answerDisplay?: string;
+  winnerPlayerId?: string | null;
+  revealReason?: RevealReason;
 };
 
 export type RoomSnapshot = {
@@ -46,6 +67,7 @@ export type RoomSnapshot = {
   you: {
     playerId: string;
     role: PlayerRole;
+    canGuess: boolean;
   };
   room: RoomView;
 };
@@ -94,6 +116,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         : null;
     case "start_game":
       return { type: "start_game" };
+    case "submit_guess":
+      return typeof value.text === "string"
+        ? { type: "submit_guess", text: value.text }
+        : null;
+    case "skip_round":
+      return { type: "skip_round" };
     default:
       return null;
   }
@@ -145,7 +173,11 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     return null;
   }
   const youRole = value.you.role;
-  if (typeof value.you.playerId !== "string" || !isPlayerRole(youRole)) {
+  if (
+    typeof value.you.playerId !== "string" ||
+    !isPlayerRole(youRole) ||
+    typeof value.you.canGuess !== "boolean"
+  ) {
     return null;
   }
   const room = value.room;
@@ -154,6 +186,7 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     !isRoomPhase(room.phase) ||
     typeof room.hostPlayerId !== "string" ||
     typeof room.roundCount !== "number" ||
+    typeof room.roundIndex !== "number" ||
     !Array.isArray(room.players)
   ) {
     return null;
@@ -166,17 +199,72 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     }
     players.push(player);
   }
+  const view: RoomView = {
+    code: room.code,
+    phase: room.phase,
+    hostPlayerId: room.hostPlayerId,
+    roundCount: room.roundCount,
+    roundIndex: room.roundIndex,
+    players,
+  };
+  if (room.motionStartedAt !== undefined) {
+    if (typeof room.motionStartedAt !== "number") {
+      return null;
+    }
+    view.motionStartedAt = room.motionStartedAt;
+  }
+  if (room.skipUnlockedAt !== undefined) {
+    if (typeof room.skipUnlockedAt !== "number") {
+      return null;
+    }
+    view.skipUnlockedAt = room.skipUnlockedAt;
+  }
+  if (room.revealEndsAt !== undefined) {
+    if (typeof room.revealEndsAt !== "number") {
+      return null;
+    }
+    view.revealEndsAt = room.revealEndsAt;
+  }
+  if (room.letters !== undefined) {
+    if (!isStringArray(room.letters)) {
+      return null;
+    }
+    view.letters = room.letters;
+  }
+  if (room.slots !== undefined) {
+    const slots = parseSlots(room.slots);
+    if (!slots) {
+      return null;
+    }
+    view.slots = slots;
+  }
+  if (room.answerDisplay !== undefined) {
+    if (typeof room.answerDisplay !== "string") {
+      return null;
+    }
+    view.answerDisplay = room.answerDisplay;
+  }
+  if (room.winnerPlayerId !== undefined) {
+    if (room.winnerPlayerId !== null && typeof room.winnerPlayerId !== "string") {
+      return null;
+    }
+    view.winnerPlayerId = room.winnerPlayerId;
+  }
+  if (room.revealReason !== undefined) {
+    if (!isRevealReason(room.revealReason)) {
+      return null;
+    }
+    view.revealReason = room.revealReason;
+  }
   return {
     type: "room_snapshot",
     serverNow: value.serverNow,
-    you: { playerId: value.you.playerId, role: youRole },
-    room: {
-      code: room.code,
-      phase: room.phase,
-      hostPlayerId: room.hostPlayerId,
-      roundCount: room.roundCount,
-      players,
+    you: {
+      playerId: value.you.playerId,
+      role: youRole,
+      canGuess: value.you.canGuess,
     },
+    room: view,
   };
 }
 
@@ -190,7 +278,8 @@ function parsePlayerView(value: unknown): PlayerView | null {
     !isPlayerRole(value.role) ||
     typeof value.isHost !== "boolean" ||
     typeof value.connected !== "boolean" ||
-    typeof value.score !== "number"
+    typeof value.score !== "number" ||
+    !isRoundGuess(value.roundGuess)
   ) {
     return null;
   }
@@ -201,7 +290,34 @@ function parsePlayerView(value: unknown): PlayerView | null {
     isHost: value.isHost,
     connected: value.connected,
     score: value.score,
+    roundGuess: value.roundGuess,
   };
+}
+
+function parseSlots(value: unknown): BoardSlot[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const slots: BoardSlot[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.type !== "string") {
+      return null;
+    }
+    if (entry.type === "letter") {
+      slots.push({ type: "letter" });
+      continue;
+    }
+    if (entry.type === "frozen" && typeof entry.char === "string") {
+      slots.push({ type: "frozen", char: entry.char });
+      continue;
+    }
+    return null;
+  }
+  return slots;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 function isPlayerRole(value: unknown): value is PlayerRole {
@@ -209,5 +325,24 @@ function isPlayerRole(value: unknown): value is PlayerRole {
 }
 
 function isRoomPhase(value: unknown): value is RoomPhase {
-  return value === "lobby" || value === "playing";
+  return (
+    value === "lobby" ||
+    value === "playing" ||
+    value === "revealing" ||
+    value === "results"
+  );
+}
+
+function isRoundGuess(value: unknown): value is RoundGuess | null {
+  return (
+    value === null ||
+    value === "unused" ||
+    value === "wrong" ||
+    value === "correct" ||
+    value === "forfeited"
+  );
+}
+
+function isRevealReason(value: unknown): value is RevealReason {
+  return value === "solved" || value === "skipped" || value === "exhausted";
 }

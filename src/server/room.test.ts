@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DISCONNECT_GRACE_MS } from "../shared/constants.js";
+import { DISCONNECT_GRACE_MS, MOTION_MS, REVEAL_MS } from "../shared/constants.js";
 import type { ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
 import { createHostPlayer, Room } from "./room.js";
 
-function setup(nickname = "Ada") {
+function setup(nickname = "Ada", answers = ["Don't Panic", "Hello World", "Piece of Cake"]) {
   const clock = createFakeClock(10_000);
   const messages: { playerId: string; message: ServerMessage }[] = [];
   const removed: string[] = [];
   let expired = false;
+  let promptIndex = 0;
   const hostResult = createHostPlayer("host", nickname, clock.now());
   assert.equal(hostResult.ok, true);
   if (!hostResult.ok) {
@@ -27,6 +28,13 @@ function setup(nickname = "Ada") {
     onPlayerRemoved: (playerId) => {
       removed.push(playerId);
     },
+    nextPrompt: () => {
+      const answerDisplay = answers[promptIndex % answers.length]!;
+      const id = `prompt-${promptIndex}`;
+      promptIndex += 1;
+      return { id, answerDisplay };
+    },
+    shuffleLetters: (letters) => letters,
   });
   return {
     clock,
@@ -358,6 +366,222 @@ test("playing snapshot has no answer field", () => {
   room.startGame(host.id);
   const snapshot = room.snapshotFor(host.id);
   assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "playing");
+  assert.equal(snapshot.you.canGuess, true);
+  assert.equal(snapshot.room.roundIndex, 1);
+  assert.ok(snapshot.room.letters);
+  assert.ok(snapshot.room.slots);
   assert.equal("answer" in snapshot.room, false);
   assert.equal("answerDisplay" in snapshot.room, false);
 });
+
+test("two correct guesses in sequence produce one winner and +1 once", () => {
+  const { room, host, join } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess(host.id, "Don't Panic").ok, true);
+  const late = room.submitGuess("p2", "Don't Panic");
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "not_playing");
+  }
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "revealing");
+  assert.equal(snapshot.room.winnerPlayerId, host.id);
+  assert.equal(snapshot.room.answerDisplay, "Don't Panic");
+  assert.equal(room.getPlayer(host.id)?.score, 1);
+  assert.equal(room.getPlayer("p2")?.score, 0);
+});
+
+test("resume after a guess in the same round cannot guess again", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess("p2", "wrong").ok, true);
+  room.onDisconnect("p2");
+  clock.advance(DISCONNECT_GRACE_MS - 1);
+  assert.equal(room.onReconnect("p2").ok, true);
+  const snapshot = room.snapshotFor("p2");
+  assert.equal(snapshot?.you.canGuess, false);
+  const again = room.submitGuess("p2", "Don't Panic");
+  assert.equal(again.ok, false);
+  if (!again.ok) {
+    assert.equal(again.code, "already_guessed");
+  }
+});
+
+test("resume within 45s with unused guess can still guess", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  room.onDisconnect("p2");
+  clock.advance(DISCONNECT_GRACE_MS - 1);
+  assert.equal(room.onReconnect("p2").ok, true);
+  const snapshot = room.snapshotFor("p2");
+  assert.equal(snapshot?.you.playerId, "p2");
+  assert.equal(snapshot?.you.canGuess, true);
+  assert.equal(room.submitGuess("p2", "dont panic").ok, true);
+  assert.equal(room.getPlayer("p2")?.score, 1);
+});
+
+test("disconnect 45s with unused guess forfeits and auto-reveals if last eligible", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess(host.id, "nope").ok, true);
+  assert.equal(room.getPhase(), "playing");
+  room.onDisconnect("p2");
+  assert.equal(room.getPhase(), "playing");
+  clock.advance(DISCONNECT_GRACE_MS);
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "revealing");
+  assert.equal(snapshot.room.revealReason, "exhausted");
+  assert.equal(snapshot.room.winnerPlayerId, null);
+  assert.equal(room.getPlayer(host.id)?.score, 0);
+  assert.equal(room.getPlayer("p2")?.score, 0);
+  const p2 = snapshot.room.players.find((player) => player.playerId === "p2");
+  assert.equal(p2?.roundGuess, "forfeited");
+});
+
+test("late resume after forfeit keeps seat and score and cannot guess", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  const competitor = room.getPlayer("p2");
+  assert.ok(competitor);
+  competitor.score = 3;
+  room.onDisconnect("p2");
+  clock.advance(DISCONNECT_GRACE_MS);
+  const resumed = room.onReconnect("p2");
+  assert.equal(resumed.ok, true);
+  const snapshot = room.snapshotFor("p2");
+  assert.ok(snapshot);
+  assert.equal(snapshot.you.playerId, "p2");
+  assert.equal(snapshot.you.role, "competitor");
+  assert.equal(snapshot.you.canGuess, false);
+  assert.equal(room.getPlayer("p2")?.score, 3);
+  assert.equal(snapshot.room.players.find((player) => player.playerId === "p2")?.roundGuess, "forfeited");
+});
+
+test("late resume in a later round restores one new guess and keeps score", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.updateSettings(host.id, 2).ok, true);
+  assert.equal(room.startGame(host.id).ok, true);
+  const competitor = room.getPlayer("p2");
+  assert.ok(competitor);
+  competitor.score = 4;
+  room.onDisconnect("p2");
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.equal(room.snapshotFor(host.id)?.you.canGuess, true);
+  clock.advance(MOTION_MS);
+  assert.equal(room.skipRound(host.id).ok, true);
+  clock.advance(REVEAL_MS);
+  assert.equal(room.getPhase(), "playing");
+  assert.equal(room.snapshotFor(host.id)?.room.roundIndex, 2);
+  const resumed = room.onReconnect("p2");
+  assert.equal(resumed.ok, true);
+  const snapshot = room.snapshotFor("p2");
+  assert.ok(snapshot);
+  assert.equal(snapshot.you.canGuess, true);
+  assert.equal(room.getPlayer("p2")?.score, 4);
+  assert.equal(room.submitGuess("p2", "Hello World").ok, true);
+  assert.equal(room.getPlayer("p2")?.score, 5);
+});
+
+test("late resume of former host cannot skip", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  room.onDisconnect(host.id);
+  clock.advance(DISCONNECT_GRACE_MS);
+  assert.equal(room.getHostPlayerId(), "p2");
+  assert.equal(room.onReconnect(host.id).ok, true);
+  clock.advance(MOTION_MS);
+  const skip = room.skipRound(host.id);
+  assert.equal(skip.ok, false);
+  if (!skip.ok) {
+    assert.equal(skip.code, "not_host");
+  }
+  assert.equal(room.skipRound("p2").ok, true);
+});
+
+test("all others wrong while one player is in grace stays playing", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  room.onDisconnect("p2");
+  assert.equal(room.submitGuess(host.id, "wrong").ok, true);
+  clock.advance(DISCONNECT_GRACE_MS - 1);
+  assert.equal(room.getPhase(), "playing");
+  const snapshot = room.snapshotFor(host.id);
+  assert.equal(snapshot?.room.phase, "playing");
+  assert.equal("answerDisplay" in (snapshot?.room ?? {}), false);
+});
+
+test("skip at 29s is rejected and skip at 30s reveals with 0 points", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  clock.advance(MOTION_MS - 1);
+  const early = room.skipRound(host.id);
+  assert.equal(early.ok, false);
+  if (!early.ok) {
+    assert.equal(early.code, "skip_locked");
+  }
+  assert.equal(room.getPhase(), "playing");
+  clock.advance(1);
+  assert.equal(room.skipRound(host.id).ok, true);
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "revealing");
+  assert.equal(snapshot.room.revealReason, "skipped");
+  assert.equal(snapshot.room.winnerPlayerId, null);
+  assert.equal(room.getPlayer(host.id)?.score, 0);
+  assert.equal(room.getPlayer("p2")?.score, 0);
+});
+
+test("Don't matches dont and cafe does not match café", () => {
+  const { room, host, join } = setup("Ada", ["Don't Panic", "café"]);
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess(host.id, "dont panic").ok, true);
+  assert.equal(room.getPlayer(host.id)?.score, 1);
+  const { room: accentRoom, host: accentHost, join: accentJoin } = setup("Ada", ["café"]);
+  accentJoin("p2", "Blair");
+  assert.equal(accentRoom.startGame(accentHost.id).ok, true);
+  assert.equal(accentRoom.submitGuess(accentHost.id, "cafe").ok, true);
+  assert.equal(accentRoom.getPhase(), "playing");
+  assert.equal(accentRoom.getPlayer(accentHost.id)?.score, 0);
+  assert.equal(accentRoom.submitGuess("p2", "café").ok, true);
+  assert.equal(accentRoom.getPlayer("p2")?.score, 1);
+});
+
+test("spectators cannot guess", () => {
+  const { room, host, join } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(join("s1", "Spec").ok, true);
+  const guessed = room.submitGuess("s1", "Don't Panic");
+  assert.equal(guessed.ok, false);
+  if (!guessed.ok) {
+    assert.equal(guessed.code, "guess_not_allowed");
+  }
+  assert.equal(room.snapshotFor("s1")?.you.canGuess, false);
+});
+
+test("reveal lasts 4s then starts the next round or results", () => {
+  const { room, host, join, clock } = setup();
+  join("p2", "Blair");
+  assert.equal(room.updateSettings(host.id, 1).ok, true);
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess(host.id, "Don't Panic").ok, true);
+  clock.advance(REVEAL_MS - 1);
+  assert.equal(room.getPhase(), "revealing");
+  clock.advance(1);
+  assert.equal(room.getPhase(), "results");
+  assert.equal(room.snapshotFor(host.id)?.room.answerDisplay, "Don't Panic");
+});
+

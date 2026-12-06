@@ -150,3 +150,67 @@ test("a bound socket cannot resume another player's session", async () => {
     server.close();
   }
 });
+
+test("first correct guess scores and playing snapshots omit the answer", async () => {
+  const runtime = createRuntime(undefined, () => ({
+    id: "dont-panic",
+    answerDisplay: "Don't Panic",
+  }));
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const ada = connect(port);
+    await once(ada.socket, "open");
+    await waitFor(ada.inbox, "connected");
+    ada.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
+    const granted = await waitFor(ada.inbox, "session_granted");
+    assert.equal(granted.type, "session_granted");
+    if (granted.type !== "session_granted") {
+      return;
+    }
+    await waitFor(ada.inbox, "room_snapshot");
+
+    const blair = connect(port);
+    await once(blair.socket, "open");
+    blair.socket.send(
+      JSON.stringify({ type: "join_room", code: granted.code, nickname: "Blair" }),
+    );
+    await waitFor(blair.inbox, "session_granted");
+    await waitFor(blair.inbox, "room_snapshot");
+
+    const beforeStart = ada.inbox.length;
+    ada.socket.send(JSON.stringify({ type: "start_game" }));
+    const playing = await waitFor(ada.inbox, "room_snapshot", beforeStart);
+    assert.equal(playing.type, "room_snapshot");
+    if (playing.type === "room_snapshot") {
+      assert.equal(playing.room.phase, "playing");
+      assert.equal(playing.you.canGuess, true);
+      assert.equal("answerDisplay" in playing.room, false);
+      assert.equal("answer" in playing.room, false);
+      assert.ok(playing.room.letters);
+    }
+
+    const beforeGuess = ada.inbox.length;
+    ada.socket.send(JSON.stringify({ type: "submit_guess", text: "Don't Panic" }));
+    const afterGuess = await waitFor(ada.inbox, "room_snapshot", beforeGuess);
+    assert.equal(afterGuess.type, "room_snapshot");
+    if (afterGuess.type === "room_snapshot") {
+      if (afterGuess.room.phase === "revealing") {
+        assert.equal(afterGuess.room.winnerPlayerId, granted.playerId);
+        assert.equal(afterGuess.room.answerDisplay, "Don't Panic");
+        const adaView = afterGuess.room.players.find(
+          (player) => player.playerId === granted.playerId,
+        );
+        assert.equal(adaView?.score, 1);
+      } else {
+        assert.equal(afterGuess.room.phase, "playing");
+        assert.equal(afterGuess.you.canGuess, false);
+      }
+    }
+  } finally {
+    runtime.closeAll();
+    server.close();
+  }
+});
