@@ -83,6 +83,20 @@ export function createSocketHub() {
         if (!result.ok) {
           send(socket, { type: "error", code: result.code, message: result.message });
         }
+        return;
+      }
+      if (message.type === "submit_guess") {
+        const result = room.submitGuess(boundId, message.text);
+        if (!result.ok) {
+          send(socket, { type: "error", code: result.code, message: result.message });
+        }
+        return;
+      }
+      if (message.type === "skip_round") {
+        const result = room.skipRound(boundId);
+        if (!result.ok) {
+          send(socket, { type: "error", code: result.code, message: result.message });
+        }
       }
       return;
     }

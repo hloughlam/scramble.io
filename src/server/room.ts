@@ -2,20 +2,28 @@ import {
   DEFAULT_ROUNDS,
   DISCONNECT_GRACE_MS,
   MAX_COMPETITORS,
+  MAX_GUESS_LENGTH,
   MAX_ROUNDS,
   MAX_SPECTATORS,
   MIN_COMPETITORS,
   MIN_ROUNDS,
+  MOTION_MS,
+  REVEAL_MS,
 } from "../shared/constants.js";
-import { parseNickname } from "../shared/normalize.js";
+import { layoutAnswer, scrambleLetters, type BoardSlot } from "../shared/layout.js";
+import { normalizeAnswer, parseNickname } from "../shared/normalize.js";
 import type {
   ErrorCode,
   PlayerRole,
+  RevealReason,
   RoomPhase,
   RoomSnapshot,
+  RoomView,
+  RoundGuess,
   ServerMessage,
 } from "../shared/protocol.js";
 import type { Clock } from "./clock.js";
+import type { Prompt } from "./content.js";
 
 export type RoomPlayer = {
   id: string;
@@ -46,6 +54,8 @@ type RoomHooks = {
   emitTo: (playerId: string, message: ServerMessage) => void;
   onExpire: () => void;
   onPlayerRemoved: (playerId: string) => void;
+  nextPrompt: (usedIds: readonly string[]) => Prompt;
+  shuffleLetters?: (letters: string[]) => string[];
 };
 
 function fail(code: ErrorCode, message: string): RoomError {
@@ -63,13 +73,26 @@ export class Room {
   private phase: RoomPhase = "lobby";
   private hostPlayerId: string;
   private roundCount = DEFAULT_ROUNDS;
+  private currentRound = 0;
   private expired = false;
+  private motionStartedAt: number | null = null;
+  private revealStartedAt: number | null = null;
+  private answerDisplay: string | null = null;
+  private letters: string[] = [];
+  private slots: BoardSlot[] = [];
+  private usedPromptIds: string[] = [];
+  private winnerPlayerId: string | null = null;
+  private revealReason: RevealReason | null = null;
+  private cancelReveal: (() => void) | null = null;
+  private readonly roundGuesses = new Map<string, RoundGuess>();
   private readonly players = new Map<string, RoomPlayer>();
   private readonly graceCancels = new Map<string, () => void>();
   private readonly clock: Clock;
   private readonly emitTo: RoomHooks["emitTo"];
   private readonly onExpire: RoomHooks["onExpire"];
   private readonly onPlayerRemoved: RoomHooks["onPlayerRemoved"];
+  private readonly nextPrompt: RoomHooks["nextPrompt"];
+  private readonly shuffleLetters: (letters: string[]) => string[];
 
   constructor(
     id: string,
@@ -84,6 +107,8 @@ export class Room {
     this.emitTo = hooks.emitTo;
     this.onExpire = hooks.onExpire;
     this.onPlayerRemoved = hooks.onPlayerRemoved;
+    this.nextPrompt = hooks.nextPrompt;
+    this.shuffleLetters = hooks.shuffleLetters ?? ((letters) => scrambleLetters(letters));
     this.players.set(host.id, host);
   }
 
@@ -163,8 +188,60 @@ export class Room {
     if (connected > MAX_COMPETITORS) {
       return fail("room_full", "This room already has 8 competitors.");
     }
-    this.phase = "playing";
-    this.publish();
+    this.startRound();
+    return { ok: true, value: undefined };
+  }
+
+  submitGuess(playerId: string, text: string): RoomResult<void> {
+    const player = this.players.get(playerId);
+    if (!player) {
+      return fail("not_in_room", "Join a room first.");
+    }
+    if (this.phase !== "playing") {
+      return fail("not_playing", "Guesses are only accepted during a round.");
+    }
+    if (player.role !== "competitor") {
+      return fail("guess_not_allowed", "Spectators cannot guess.");
+    }
+    if (this.roundGuesses.get(player.id) !== "unused") {
+      return fail("already_guessed", "You already used your guess this round.");
+    }
+    if (text.length > MAX_GUESS_LENGTH) {
+      return fail("invalid_guess", "That guess is too long.");
+    }
+    const normalized = normalizeAnswer(text);
+    if (!normalized) {
+      return fail("invalid_guess", "Enter a guess.");
+    }
+    if (this.answerDisplay && normalized === normalizeAnswer(this.answerDisplay)) {
+      this.roundGuesses.set(player.id, "correct");
+      this.beginReveal("solved", player.id);
+      return { ok: true, value: undefined };
+    }
+    this.roundGuesses.set(player.id, "wrong");
+    if (!this.hasEligibleGuess()) {
+      this.beginReveal("exhausted", null);
+    } else {
+      this.publish();
+    }
+    return { ok: true, value: undefined };
+  }
+
+  skipRound(playerId: string): RoomResult<void> {
+    const auth = this.requireHost(playerId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (this.phase !== "playing") {
+      return fail("not_playing", "Skip is only available during a round.");
+    }
+    if (
+      this.motionStartedAt === null ||
+      this.clock.now() - this.motionStartedAt < MOTION_MS
+    ) {
+      return fail("skip_locked", "Skip is available after the letters finish moving.");
+    }
+    this.beginReveal("skipped", null);
     return { ok: true, value: undefined };
   }
 
@@ -202,27 +279,51 @@ export class Room {
     if (!you) {
       return null;
     }
+    const room: RoomView = {
+      code: this.code,
+      phase: this.phase,
+      hostPlayerId: this.hostPlayerId,
+      roundCount: this.roundCount,
+      roundIndex: this.currentRound,
+      players: [...this.players.values()].map((player) => ({
+        playerId: player.id,
+        nickname: player.nickname,
+        role: player.role,
+        isHost: player.id === this.hostPlayerId,
+        connected: player.connected,
+        score: player.score,
+        roundGuess: this.roundGuesses.get(player.id) ?? null,
+      })),
+    };
+    if (this.phase === "playing" || this.phase === "revealing") {
+      if (this.motionStartedAt !== null) {
+        room.motionStartedAt = this.motionStartedAt;
+        room.skipUnlockedAt = this.motionStartedAt + MOTION_MS;
+      }
+      room.letters = this.letters;
+      room.slots = this.slots;
+    }
+    if (this.phase === "revealing" || this.phase === "results") {
+      if (this.answerDisplay !== null) {
+        room.answerDisplay = this.answerDisplay;
+      }
+      room.winnerPlayerId = this.winnerPlayerId;
+      if (this.revealReason !== null) {
+        room.revealReason = this.revealReason;
+      }
+      if (this.phase === "revealing" && this.revealStartedAt !== null) {
+        room.revealEndsAt = this.revealStartedAt + REVEAL_MS;
+      }
+    }
     return {
       type: "room_snapshot",
       serverNow: this.clock.now(),
       you: {
         playerId: you.id,
         role: you.role,
+        canGuess: this.canPlayerGuess(you),
       },
-      room: {
-        code: this.code,
-        phase: this.phase,
-        hostPlayerId: this.hostPlayerId,
-        roundCount: this.roundCount,
-        players: [...this.players.values()].map((player) => ({
-          playerId: player.id,
-          nickname: player.nickname,
-          role: player.role,
-          isHost: player.id === this.hostPlayerId,
-          connected: player.connected,
-          score: player.score,
-        })),
-      },
+      room,
     };
   }
 
@@ -231,6 +332,75 @@ export class Room {
     if (snapshot) {
       this.emitTo(playerId, snapshot);
     }
+  }
+
+  private startRound(): void {
+    this.currentRound += 1;
+    this.phase = "playing";
+    this.motionStartedAt = this.clock.now();
+    this.revealStartedAt = null;
+    this.winnerPlayerId = null;
+    this.revealReason = null;
+    this.clearRevealTimer();
+    const prompt = this.nextPrompt(this.usedPromptIds);
+    this.usedPromptIds.push(prompt.id);
+    this.answerDisplay = prompt.answerDisplay;
+    const layout = layoutAnswer(prompt.answerDisplay);
+    this.slots = layout.slots;
+    this.letters = this.shuffleLetters(layout.letters);
+    this.roundGuesses.clear();
+    for (const player of this.competitors()) {
+      this.roundGuesses.set(player.id, "unused");
+    }
+    this.publish();
+  }
+
+  private beginReveal(reason: RevealReason, winnerId: string | null): void {
+    this.phase = "revealing";
+    this.revealStartedAt = this.clock.now();
+    this.revealReason = reason;
+    this.winnerPlayerId = winnerId;
+    if (winnerId) {
+      const winner = this.players.get(winnerId);
+      if (winner) {
+        winner.score += 1;
+      }
+    }
+    this.clearRevealTimer();
+    this.cancelReveal = this.clock.setTimeout(() => {
+      this.cancelReveal = null;
+      this.finishReveal();
+    }, REVEAL_MS);
+    this.publish();
+  }
+
+  private finishReveal(): void {
+    if (this.expired || this.phase !== "revealing") {
+      return;
+    }
+    if (this.currentRound >= this.roundCount) {
+      this.phase = "results";
+      this.publish();
+      return;
+    }
+    this.startRound();
+  }
+
+  private canPlayerGuess(player: RoomPlayer): boolean {
+    return (
+      this.phase === "playing" &&
+      player.role === "competitor" &&
+      this.roundGuesses.get(player.id) === "unused"
+    );
+  }
+
+  private hasEligibleGuess(): boolean {
+    for (const player of this.competitors()) {
+      if (this.roundGuesses.get(player.id) === "unused") {
+        return true;
+      }
+    }
+    return false;
   }
 
   private addPlayer(
@@ -332,11 +502,18 @@ export class Room {
       return;
     }
 
+    if (this.phase === "playing" && this.roundGuesses.get(player.id) === "unused") {
+      this.roundGuesses.set(player.id, "forfeited");
+    }
     if (player.id === this.hostPlayerId) {
       this.transferHost();
     }
     if (this.connectedCompetitors().length === 0) {
       this.expire();
+      return;
+    }
+    if (this.phase === "playing" && !this.hasEligibleGuess()) {
+      this.beginReveal("exhausted", null);
       return;
     }
     this.publish();
@@ -371,11 +548,19 @@ export class Room {
     }
   }
 
+  private clearRevealTimer(): void {
+    if (this.cancelReveal) {
+      this.cancelReveal();
+      this.cancelReveal = null;
+    }
+  }
+
   private expire(): void {
     if (this.expired) {
       return;
     }
     this.expired = true;
+    this.clearRevealTimer();
     for (const playerId of [...this.graceCancels.keys()]) {
       this.cancelGrace(playerId);
     }
