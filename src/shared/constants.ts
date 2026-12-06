@@ -1,0 +1,11 @@
+export const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRTUVWXYZ";
+export const CODE_LENGTH = 4;
+export const DISCONNECT_GRACE_MS = 45_000;
+export const RETIRED_CODE_HOLD_MS = 10 * 60 * 1000;
+export const MIN_COMPETITORS = 2;
+export const MAX_COMPETITORS = 8;
+export const MAX_SPECTATORS = 8;
+export const MIN_ROUNDS = 1;
+export const MAX_ROUNDS = 20;
+export const DEFAULT_ROUNDS = 5;
+export const MAX_NICKNAME_LENGTH = 32;

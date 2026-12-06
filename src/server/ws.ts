@@ -4,56 +4,181 @@ import {
   parseClientMessage,
   type ServerMessage,
 } from "../shared/protocol.js";
+import type { RoomRegistry } from "./rooms.js";
 
-const sockets = new Set<WebSocket>();
-let accepting = true;
+export function createSocketHub() {
+  const allSockets = new Set<WebSocket>();
+  const socketsByPlayer = new Map<string, WebSocket>();
+  const playerBySocket = new Map<WebSocket, string>();
+  let accepting = true;
+  let rooms: RoomRegistry | undefined;
 
-function send(socket: WebSocket, message: ServerMessage): void {
-  if (socket.readyState === socket.OPEN) {
-    socket.send(JSON.stringify(message));
+  function send(socket: WebSocket, message: ServerMessage): void {
+    if (socket.readyState === socket.OPEN) {
+      socket.send(JSON.stringify(message));
+    }
   }
-}
 
-export function attachWebSockets(server: Server): WebSocketServer {
-  const wss = new WebSocketServer({ server, path: "/ws" });
+  function sendTo(playerId: string, message: ServerMessage): void {
+    const socket = socketsByPlayer.get(playerId);
+    if (socket) {
+      send(socket, message);
+    }
+  }
 
-  wss.on("connection", (socket) => {
-    if (!accepting) {
-      socket.close();
+  function bind(socket: WebSocket, playerId: string): void {
+    const previous = socketsByPlayer.get(playerId);
+    socketsByPlayer.set(playerId, socket);
+    playerBySocket.set(socket, playerId);
+    if (previous && previous !== socket) {
+      send(previous, { type: "session_replaced" });
+      playerBySocket.delete(previous);
+      previous.close();
+    }
+  }
+
+  function handleMessage(socket: WebSocket, raw: string): void {
+    const message = parseClientMessage(raw);
+    if (!message || !rooms) {
+      return;
+    }
+    if (message.type === "ping") {
+      send(socket, { type: "pong", serverNow: Date.now() });
       return;
     }
 
-    sockets.add(socket);
-    send(socket, { type: "connected" });
+    const boundId = playerBySocket.get(socket);
 
-    socket.on("message", (data) => {
-      const message = parseClientMessage(String(data));
-      if (message?.type === "ping") {
-        send(socket, { type: "pong", serverNow: Date.now() });
+    if (boundId) {
+      if (
+        message.type === "create_room" ||
+        message.type === "join_room" ||
+        message.type === "resume"
+      ) {
+        send(socket, {
+          type: "error",
+          code: "already_in_room",
+          message: "This connection is already in a room.",
+        });
+        return;
       }
-    });
+      const room = rooms.getByPlayer(boundId);
+      if (!room) {
+        send(socket, {
+          type: "error",
+          code: "not_in_room",
+          message: "Join a room first.",
+        });
+        return;
+      }
+      if (message.type === "update_settings") {
+        const result = room.updateSettings(boundId, message.roundCount);
+        if (!result.ok) {
+          send(socket, { type: "error", code: result.code, message: result.message });
+        }
+        return;
+      }
+      if (message.type === "start_game") {
+        const result = room.startGame(boundId);
+        if (!result.ok) {
+          send(socket, { type: "error", code: result.code, message: result.message });
+        }
+      }
+      return;
+    }
 
-    socket.on("close", () => {
-      sockets.delete(socket);
-    });
-  });
+    if (message.type === "resume") {
+      const result = rooms.resume(message.token);
+      if (!result.ok) {
+        send(socket, { type: "error", code: result.code, message: result.message });
+        return;
+      }
+      bind(socket, result.value.playerId);
+      result.value.room.sendSnapshot(result.value.playerId);
+      return;
+    }
 
-  return wss;
-}
+    if (message.type === "create_room") {
+      const result = rooms.create(message.nickname);
+      if (!result.ok) {
+        send(socket, { type: "error", code: result.code, message: result.message });
+        return;
+      }
+      bind(socket, result.value.playerId);
+      send(socket, {
+        type: "session_granted",
+        playerId: result.value.playerId,
+        token: result.value.token,
+        code: result.value.code,
+      });
+      result.value.room.sendSnapshot(result.value.playerId);
+      return;
+    }
 
-export function broadcast(message: ServerMessage): void {
-  for (const socket of sockets) {
-    send(socket, message);
+    if (message.type === "join_room") {
+      const result = rooms.join(message.code, message.nickname);
+      if (!result.ok) {
+        send(socket, { type: "error", code: result.code, message: result.message });
+        return;
+      }
+      bind(socket, result.value.playerId);
+      send(socket, {
+        type: "session_granted",
+        playerId: result.value.playerId,
+        token: result.value.token,
+        code: result.value.code,
+      });
+      result.value.room.sendSnapshot(result.value.playerId);
+      return;
+    }
   }
-}
 
-export function stopAccepting(): void {
-  accepting = false;
-}
+  return {
+    sendTo,
+    bindRooms(nextRooms: RoomRegistry) {
+      rooms = nextRooms;
+    },
+    attach(server: Server) {
+      const wss = new WebSocketServer({ server, path: "/ws" });
+      wss.on("connection", (socket) => {
+        if (!accepting) {
+          socket.close();
+          return;
+        }
+        allSockets.add(socket);
+        send(socket, { type: "connected" });
 
-export function closeAll(): void {
-  for (const socket of sockets) {
-    socket.close();
-  }
-  sockets.clear();
+        socket.on("message", (data) => {
+          handleMessage(socket, String(data));
+        });
+
+        socket.on("close", () => {
+          allSockets.delete(socket);
+          const playerId = playerBySocket.get(socket);
+          playerBySocket.delete(socket);
+          if (playerId && socketsByPlayer.get(playerId) === socket) {
+            socketsByPlayer.delete(playerId);
+            rooms?.disconnect(playerId);
+          }
+        });
+      });
+      return wss;
+    },
+    broadcast(message: ServerMessage) {
+      for (const socket of allSockets) {
+        send(socket, message);
+      }
+    },
+    stopAccepting() {
+      accepting = false;
+    },
+    closeAll() {
+      for (const socket of allSockets) {
+        socket.close();
+      }
+      allSockets.clear();
+      socketsByPlayer.clear();
+      playerBySocket.clear();
+    },
+  };
 }
