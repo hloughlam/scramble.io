@@ -57,6 +57,37 @@ test("retired codes are held for 10 minutes", () => {
   assert.equal(rooms.codeUnavailable("ABCD"), false);
 });
 
+test("lobby resume at 45s fails even if the grace timer has not fired", () => {
+  const { rooms, clock, sessions } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const joined = rooms.join(created.value.code, "Blair");
+  assert.ok(joined.ok);
+  if (!joined.ok) {
+    return;
+  }
+  const token = joined.value.token;
+  const oldId = joined.value.playerId;
+  rooms.disconnect(oldId);
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  const late = rooms.resume(token);
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  assert.equal(sessions.lookup(token), undefined);
+  clock.runDueTimers();
+  assert.equal(sessions.lookup(token), undefined);
+  const again = rooms.join(created.value.code, "Blair");
+  assert.equal(again.ok, true);
+  if (again.ok) {
+    assert.notEqual(again.value.playerId, oldId);
+  }
+});
+
 test("lobby late resume after 45s fails and join creates a new player", () => {
   const { rooms, clock, sessions } = setup();
   const created = rooms.create("Ada");
@@ -83,6 +114,44 @@ test("lobby late resume after 45s fails and join creates a new player", () => {
   assert.equal(again.ok, true);
   if (again.ok) {
     assert.notEqual(again.value.playerId, oldId);
+  }
+});
+
+test("playing spectator resume at 45s fails even if the grace timer has not fired", () => {
+  const { rooms, clock, sessions } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const joined = rooms.join(created.value.code, "Blair");
+  assert.ok(joined.ok);
+  if (!joined.ok) {
+    return;
+  }
+  assert.equal(created.value.room.startGame(created.value.playerId).ok, true);
+  const spectator = rooms.join(created.value.code, "Spec");
+  assert.ok(spectator.ok);
+  if (!spectator.ok) {
+    return;
+  }
+  const token = spectator.value.token;
+  const oldId = spectator.value.playerId;
+  rooms.disconnect(oldId);
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  const late = rooms.resume(token);
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  assert.equal(sessions.lookup(token), undefined);
+  clock.runDueTimers();
+  assert.equal(sessions.lookup(token), undefined);
+  const again = rooms.join(created.value.code, "Spec");
+  assert.equal(again.ok, true);
+  if (again.ok) {
+    assert.notEqual(again.value.playerId, oldId);
+    assert.equal(again.value.room.getPlayer(again.value.playerId)?.role, "spectator");
   }
 });
 
@@ -124,6 +193,31 @@ test("playing spectator token is revoked after grace and cannot reclaim", () => 
     assert.notEqual(again.value.playerId, oldId);
     assert.equal(again.value.room.getPlayer(again.value.playerId)?.role, "spectator");
   }
+});
+
+test("active late resume at 45s restores the same playerId even if the grace timer has not fired", () => {
+  const { rooms, clock } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const joined = rooms.join(created.value.code, "Blair");
+  assert.ok(joined.ok);
+  if (!joined.ok) {
+    return;
+  }
+  assert.equal(created.value.room.startGame(created.value.playerId).ok, true);
+  rooms.disconnect(joined.value.playerId);
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  const late = rooms.resume(joined.value.token);
+  assert.equal(late.ok, true);
+  if (late.ok) {
+    assert.equal(late.value.playerId, joined.value.playerId);
+  }
+  clock.runDueTimers();
+  assert.ok(created.value.room.getPlayer(joined.value.playerId));
+  assert.equal(created.value.room.getPlayer(joined.value.playerId)?.connected, true);
 });
 
 test("active late resume after 45s restores the same playerId", () => {

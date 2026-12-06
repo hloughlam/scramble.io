@@ -163,6 +163,26 @@ test("lobby resume within grace restores the same seat", () => {
   assert.ok(room.getPlayer("p2"));
 });
 
+test("lobby reconnect at 45s is rejected even if the grace timer has not fired", () => {
+  const { room, join, clock, removed } = setup();
+  join("p2", "Blair");
+  room.onDisconnect("p2");
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  assert.ok(room.getPlayer("p2"));
+  const late = room.onReconnect("p2");
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  assert.equal(room.getPlayer("p2"), undefined);
+  assert.deepEqual(removed, ["p2"]);
+  clock.runDueTimers();
+  assert.equal(room.getPlayer("p2"), undefined);
+  assert.deepEqual(removed, ["p2"]);
+  const replacement = join("p3", "Blair");
+  assert.equal(replacement.ok, true);
+});
+
 test("host transfer after 45s goes to the longest-tenured connected competitor", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
@@ -246,6 +266,54 @@ test("playing spectator reconnects within grace", () => {
   assert.equal(room.getPlayer("s1")?.role, "spectator");
   clock.advance(DISCONNECT_GRACE_MS);
   assert.ok(room.getPlayer("s1"));
+});
+
+test("playing spectator reconnect at 45s is rejected even if the grace timer has not fired", () => {
+  const { room, host, join, clock, removed } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(join("s1", "Spec").ok, true);
+  room.onDisconnect("s1");
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  assert.ok(room.getPlayer("s1"));
+  const late = room.onReconnect("s1");
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  assert.equal(room.getPlayer("s1"), undefined);
+  assert.deepEqual(removed, ["s1"]);
+  clock.runDueTimers();
+  assert.equal(room.getPlayer("s1"), undefined);
+  assert.deepEqual(removed, ["s1"]);
+  const replacement = join("new", "Spec");
+  assert.equal(replacement.ok, true);
+  if (replacement.ok) {
+    assert.equal(replacement.value.role, "spectator");
+    assert.notEqual(replacement.value.id, "s1");
+  }
+});
+
+test("playing competitor late resume at 45s succeeds even if the grace timer has not fired", () => {
+  const { room, host, join, clock, removed } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  const competitor = room.getPlayer("p2");
+  assert.ok(competitor);
+  competitor.score = 12;
+  room.onDisconnect("p2");
+  clock.advanceNow(DISCONNECT_GRACE_MS);
+  const late = room.onReconnect("p2");
+  assert.equal(late.ok, true);
+  if (late.ok) {
+    assert.equal(late.value.id, "p2");
+    assert.equal(late.value.score, 12);
+  }
+  assert.equal(room.getPlayer("p2")?.connected, true);
+  clock.runDueTimers();
+  assert.ok(room.getPlayer("p2"));
+  assert.equal(room.getPlayer("p2")?.score, 12);
+  assert.deepEqual(removed, []);
 });
 
 test("playing spectator is removed after grace and slot is freed", () => {

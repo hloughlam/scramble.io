@@ -28,4 +28,6 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 - **Playing competitor:** seat, nickname, score, and token stay reserved until the room ends. They can late-resume. A forfeited guess is a later-phase rule.
 - **Playing spectator:** kept for 45 seconds, then removed. Nickname and spectator slot are released and the token is revoked. `resume` then fails; they may rejoin with the room code as a new spectator. They never become competitors or hosts.
 
+Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
+
 Room mutations are synchronous methods on a single-threaded event loop. WebSocket handlers and grace timers cannot interleave inside a method, so an explicit per-room FIFO queue is not used. If a mutation later `await`s, enqueue both intents and timer callbacks on one per-room promise chain.

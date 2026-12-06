@@ -184,6 +184,12 @@ export class Room {
     if (!player || this.expired) {
       return fail("resume_failed", "This session is no longer in the room.");
     }
+    // Judge the 45s deadline from disconnectedAt so a late resume cannot
+    // succeed merely because the timer callback has not run yet.
+    if (this.shouldDropDisconnectedPlayer(player)) {
+      this.onGraceExpired(player.id);
+      return fail("resume_failed", "This session is no longer in the room.");
+    }
     this.cancelGrace(player.id);
     player.connected = true;
     player.disconnectedAt = null;
@@ -277,6 +283,20 @@ export class Room {
 
   private connectedCompetitors(): RoomPlayer[] {
     return this.competitors().filter((player) => player.connected);
+  }
+
+  private graceDeadlineReached(player: RoomPlayer): boolean {
+    return (
+      player.disconnectedAt !== null &&
+      this.clock.now() - player.disconnectedAt >= DISCONNECT_GRACE_MS
+    );
+  }
+
+  private shouldDropDisconnectedPlayer(player: RoomPlayer): boolean {
+    if (player.connected || !this.graceDeadlineReached(player)) {
+      return false;
+    }
+    return this.phase === "lobby" || player.role === "spectator";
   }
 
   private scheduleGrace(playerId: string): void {
