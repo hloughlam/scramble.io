@@ -1,12 +1,7 @@
 import { MOTION_MS } from "./constants.js";
 
-export function progress(
-  now: number,
-  motionStartedAt: number,
-  solvedAt: number | null = null,
-): number {
-  const at = solvedAt != null && solvedAt < now ? solvedAt : now;
-  const elapsed = at - motionStartedAt;
+export function progress(now: number, motionStartedAt: number): number {
+  const elapsed = now - motionStartedAt;
   if (elapsed <= 0) {
     return 0;
   }

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BOARD_COLUMNS } from "./constants.js";
+import { BOARD_COLUMNS, MOTION_MS } from "./constants.js";
 import {
   assignHomes,
   gridFromSlots,
   layoutAnswer,
-  letterTiles,
   scrambleLetters,
+  wordLetterCounts,
 } from "./layout.js";
+import { letterTiles } from "./swaps.js";
 
 test("layout freezes spaces and punctuation and keeps letters movable", () => {
   const board = layoutAnswer("Don't Panic");
@@ -50,21 +51,27 @@ test("frozen separators stay in the grid while only letters get tiles", () => {
   const { letters, slots } = layoutAnswer("Don't Panic");
   const grid = gridFromSlots(slots);
   assert.equal(grid.cells.some((cell) => cell.type === "frozen" && cell.char === "'"), true);
-  const tiles = letterTiles(slots, letters, assignHomes(letters, letters), 0);
+  const tiles = letterTiles(slots, letters, assignHomes(letters, letters), 0, 0);
   assert.equal(tiles.length, letters.length);
 });
 
-test("letter tiles sit at scramble cells at p=0 and homes at p=1", () => {
-  const original = ["a", "b", "c"];
-  const scrambled = ["c", "a", "b"];
-  const { slots } = layoutAnswer("abc");
+test("letter tiles sit at scramble cells at t=0 and homes after the motion window", () => {
+  const original = ["g", "a", "m", "e"];
+  const scrambled = ["e", "m", "a", "g"];
+  const { slots } = layoutAnswer("game");
   const homes = assignHomes(original, scrambled);
-  assert.deepEqual(homes, [2, 0, 1]);
-  const start = letterTiles(slots, scrambled, homes, 0);
-  const end = letterTiles(slots, scrambled, homes, 1);
-  const mid = letterTiles(slots, scrambled, homes, 0.5);
-  assert.equal(start[0]?.char, "c");
+  const start = letterTiles(slots, scrambled, homes, 0, 0);
+  const end = letterTiles(slots, scrambled, homes, MOTION_MS, 0);
+  assert.equal(start.map((tile) => tile.char).join(""), "emag");
   assert.equal(start[0]?.x, 0);
-  assert.equal(end[0]?.x, start[2]?.x);
-  assert.equal(mid[0]?.x, (start[0]!.x + end[0]!.x) / 2);
+  assert.equal(end[0]?.x, start[3]?.x);
+  assert.equal(end[3]?.x, start[0]?.x);
+});
+
+test("the quick fox keeps three words of lengths 3, 5, and 3", () => {
+  const { slots } = layoutAnswer("the quick fox");
+  assert.deepEqual(wordLetterCounts(slots), [3, 5, 3]);
+  const grid = gridFromSlots(slots);
+  const spaces = grid.cells.filter((cell) => cell.type === "frozen" && cell.char === " ");
+  assert.equal(spaces.length, 2);
 });

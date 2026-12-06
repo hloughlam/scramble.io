@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DISCONNECT_GRACE_MS, MOTION_MS, REVEAL_MS } from "../shared/constants.js";
-import { progress } from "../shared/progress.js";
+import { letterTiles } from "../shared/swaps.js";
 import type { ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
 import { createHostPlayer, Room } from "./room.js";
@@ -589,7 +589,32 @@ test("reveal lasts 4s then starts the next round or results", () => {
   assert.equal(room.snapshotFor(host.id)?.room.answerDisplay, "Don't Panic");
 });
 
-test("solve snap freezes motion at solvedAt", () => {
+function solvedTiles(snapshot: NonNullable<ReturnType<Room["snapshotFor"]>>) {
+  const letters = snapshot.room.letters ?? [];
+  const homes = snapshot.room.homes ?? [];
+  const slots = snapshot.room.slots ?? [];
+  const motionStartedAt = snapshot.room.motionStartedAt ?? 0;
+  const solvedAt = snapshot.room.solvedAt ?? null;
+  const revealed = letterTiles(
+    slots,
+    letters,
+    homes,
+    snapshot.serverNow + 20_000,
+    motionStartedAt,
+    solvedAt,
+  );
+  const finished = letterTiles(
+    slots,
+    letters,
+    homes,
+    motionStartedAt + MOTION_MS,
+    motionStartedAt,
+    null,
+  );
+  return { revealed, finished };
+}
+
+test("solve reveal immediately displays the solved arrangement", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
@@ -599,14 +624,16 @@ test("solve snap freezes motion at solvedAt", () => {
   assert.equal(room.submitGuess(host.id, "Don't Panic").ok, true);
   const snapshot = room.snapshotFor(host.id);
   assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "revealing");
   assert.equal(snapshot.room.solvedAt, started.room.motionStartedAt! + 10_000);
-  assert.equal(
-    progress(snapshot.serverNow + 20_000, snapshot.room.motionStartedAt!, snapshot.room.solvedAt!),
-    10_000 / MOTION_MS,
+  const { revealed, finished } = solvedTiles(snapshot);
+  assert.deepEqual(
+    revealed.map((tile) => [tile.id, tile.x, tile.y]),
+    finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
 });
 
-test("skip reveal freezes motion at p=1", () => {
+test("skip reveal immediately displays the solved arrangement", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
@@ -617,13 +644,14 @@ test("skip reveal freezes motion at p=1", () => {
   const snapshot = room.snapshotFor(host.id);
   assert.ok(snapshot);
   assert.equal(snapshot.room.solvedAt, started.room.motionStartedAt! + MOTION_MS);
-  assert.equal(
-    progress(snapshot.serverNow + 5_000, snapshot.room.motionStartedAt!, snapshot.room.solvedAt!),
-    1,
+  const { revealed, finished } = solvedTiles(snapshot);
+  assert.deepEqual(
+    revealed.map((tile) => [tile.id, tile.x, tile.y]),
+    finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
 });
 
-test("exhausted reveal freezes motion at the reveal time", () => {
+test("exhausted reveal immediately displays the solved arrangement", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
@@ -636,9 +664,10 @@ test("exhausted reveal freezes motion at the reveal time", () => {
   assert.ok(snapshot);
   assert.equal(snapshot.room.phase, "revealing");
   assert.equal(snapshot.room.solvedAt, started.room.motionStartedAt! + 5_000);
-  assert.equal(
-    progress(snapshot.serverNow + 20_000, snapshot.room.motionStartedAt!, snapshot.room.solvedAt!),
-    5_000 / MOTION_MS,
+  const { revealed, finished } = solvedTiles(snapshot);
+  assert.deepEqual(
+    revealed.map((tile) => [tile.id, tile.x, tile.y]),
+    finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
 });
 

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { BOARD_CELL_SIZE } from "../../shared/constants.js";
+import { BOARD_CELL_SIZE, MOTION_MS } from "../../shared/constants.js";
 import {
   boardPixelSize,
   cellPosition,
   gridFromSlots,
-  letterTiles,
   type BoardSlot,
 } from "../../shared/layout.js";
-import { progress } from "../../shared/progress.js";
+import { letterTiles } from "../../shared/swaps.js";
 
 export function MotionBoard({
   letters,
@@ -24,10 +23,10 @@ export function MotionBoard({
   solvedAt: number | null;
   serverNow: number;
 }) {
-  const p = useMotionProgress(motionStartedAt, serverNow, solvedAt);
+  const now = useMotionNow(motionStartedAt, serverNow, solvedAt);
   const grid = gridFromSlots(slots);
   const size = boardPixelSize(grid);
-  const tiles = letterTiles(slots, letters, homes, p);
+  const tiles = letterTiles(slots, letters, homes, now, motionStartedAt, solvedAt);
   const outerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
 
@@ -91,6 +90,7 @@ export function MotionBoard({
               top: tile.y,
               width: BOARD_CELL_SIZE,
               height: BOARD_CELL_SIZE,
+              zIndex: tile.moving ? 2 : 1,
             }}
           >
             {tile.char}
@@ -101,25 +101,28 @@ export function MotionBoard({
   );
 }
 
-function useMotionProgress(
+function useMotionNow(
   motionStartedAt: number,
   serverNow: number,
   solvedAt: number | null,
 ): number {
   const offsetRef = useRef(Date.now() - serverNow);
-  const [p, setP] = useState(() => progress(serverNow, motionStartedAt, solvedAt));
+  const [now, setNow] = useState(serverNow);
 
   useEffect(() => {
     offsetRef.current = Date.now() - serverNow;
-    setP(progress(Date.now() - offsetRef.current, motionStartedAt, solvedAt));
+    setNow(Date.now() - offsetRef.current);
   }, [motionStartedAt, serverNow, solvedAt]);
 
   useEffect(() => {
+    if (solvedAt != null) {
+      return;
+    }
     let frame = 0;
     const tick = () => {
-      const next = progress(Date.now() - offsetRef.current, motionStartedAt, solvedAt);
-      setP(next);
-      if (next < 1 && solvedAt == null) {
+      const next = Date.now() - offsetRef.current;
+      setNow(next);
+      if (next < motionStartedAt + MOTION_MS) {
         frame = requestAnimationFrame(tick);
       }
     };
@@ -127,5 +130,5 @@ function useMotionProgress(
     return () => cancelAnimationFrame(frame);
   }, [motionStartedAt, serverNow, solvedAt]);
 
-  return p;
+  return now;
 }

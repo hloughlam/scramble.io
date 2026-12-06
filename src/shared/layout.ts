@@ -35,6 +35,7 @@ export type LetterTile = {
   char: string;
   x: number;
   y: number;
+  moving?: boolean;
 };
 
 export function layoutAnswer(answerDisplay: string): BoardLayout {
@@ -140,26 +141,26 @@ export function boardPixelSize(grid: BoardGrid): { width: number; height: number
   };
 }
 
-export function letterTiles(
-  slots: BoardSlot[],
-  letters: string[],
-  homes: number[],
-  p: number,
-): LetterTile[] {
-  const grid = gridFromSlots(slots);
-  const letterCells = grid.cells.filter((cell) => cell.type === "letter");
-  const t = p < 0 ? 0 : p > 1 ? 1 : p;
-  return letters.map((char, id) => {
-    const fromCell = letterCells[id];
-    const homeIndex = homes[id] ?? id;
-    const toCell = letterCells[homeIndex] ?? fromCell;
-    const from = fromCell ? cellPosition(fromCell.row, fromCell.col) : { x: 0, y: 0 };
-    const to = toCell ? cellPosition(toCell.row, toCell.col) : from;
-    return {
-      id,
-      char,
-      x: from.x + (to.x - from.x) * t,
-      y: from.y + (to.y - from.y) * t,
-    };
-  });
+export function wordLetterCounts(slots: BoardSlot[]): number[] {
+  const counts: number[] = [];
+  let current = 0;
+  let inWord = false;
+  for (const slot of slots) {
+    if (slot.type === "frozen" && slot.char === " ") {
+      if (inWord) {
+        counts.push(current);
+        current = 0;
+        inWord = false;
+      }
+      continue;
+    }
+    inWord = true;
+    if (slot.type === "letter") {
+      current += 1;
+    }
+  }
+  if (inWord) {
+    counts.push(current);
+  }
+  return counts;
 }
