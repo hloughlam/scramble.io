@@ -1,4 +1,4 @@
-import { MOTION_MS, SWAP_MOVE_RATIO } from "./constants.js";
+import { MAX_SWAP_PERIOD_MS, MOTION_MS, SWAP_MOVE_RATIO } from "./constants.js";
 import {
   cellPosition,
   gridFromSlots,
@@ -100,7 +100,10 @@ export function easeInOutCubic(t: number): number {
 }
 
 export function swapPeriodMs(swapCount: number): number {
-  return swapCount > 0 ? MOTION_MS / swapCount : MOTION_MS;
+  if (swapCount <= 0) {
+    return MOTION_MS;
+  }
+  return Math.min(MOTION_MS / swapCount, MAX_SWAP_PERIOD_MS);
 }
 
 export function swapMoveMs(swapCount: number): number {
@@ -111,10 +114,11 @@ export function swapClock(elapsedMs: number, swapCount: number): SwapClock {
   if (swapCount <= 0 || elapsedMs <= 0) {
     return { completed: 0, active: null };
   }
-  if (elapsedMs >= MOTION_MS) {
+  const period = swapPeriodMs(swapCount);
+  const span = period * swapCount;
+  if (elapsedMs >= MOTION_MS || elapsedMs >= span) {
     return { completed: swapCount, active: null };
   }
-  const period = swapPeriodMs(swapCount);
   const moveMs = period * SWAP_MOVE_RATIO;
   const index = Math.min(Math.floor(elapsedMs / period), swapCount - 1);
   const local = elapsedMs - index * period;

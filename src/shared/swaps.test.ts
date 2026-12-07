@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MOTION_MS } from "./constants.js";
+import { MAX_SWAP_PERIOD_MS, MOTION_MS } from "./constants.js";
 import {
   assignHomes,
   cellPosition,
@@ -238,6 +238,18 @@ test("phrase word lengths and boundaries stay fixed throughout the animation", (
   }
 });
 
+test("short sequences cap each swap instead of stretching across 30s", () => {
+  assert.equal(swapPeriodMs(1), MAX_SWAP_PERIOD_MS);
+  assert.equal(swapPeriodMs(2), MAX_SWAP_PERIOD_MS);
+  assert.ok(swapPeriodMs(2) < MOTION_MS / 2);
+  assert.equal(swapPeriodMs(20), MOTION_MS / 20);
+  assert.deepEqual(swapClock(MAX_SWAP_PERIOD_MS * 2, 2), {
+    completed: 2,
+    active: null,
+  });
+  assert.deepEqual(swapClock(10_000, 2), { completed: 2, active: null });
+});
+
 test("the sequence fits inside the 30-second motion window", () => {
   const { homes } = fixture("the quick brown fox", 4);
   const swaps = disjointPairs(homes);
@@ -280,7 +292,7 @@ test("a reveal immediately solves and freezes the entire board", () => {
   const { slots } = layoutAnswer("game");
   const homes = gameHomes();
   const start = 4_000;
-  const solvedAt = start + 6_000;
+  const solvedAt = start + 1_000;
   const mid = letterTiles(slots, GAME.scrambled, homes, solvedAt, start, null);
   const revealed = letterTiles(slots, GAME.scrambled, homes, solvedAt, start, solvedAt);
   const later = letterTiles(
