@@ -55,7 +55,9 @@ export type RoomView = {
   skipUnlockedAt?: number;
   revealEndsAt?: number;
   letters?: string[];
+  homes?: number[];
   slots?: BoardSlot[];
+  solvedAt?: number;
   answerDisplay?: string;
   winnerPlayerId?: string | null;
   revealReason?: RevealReason;
@@ -231,12 +233,24 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     }
     view.letters = room.letters;
   }
+  if (room.homes !== undefined) {
+    if (!isNumberArray(room.homes)) {
+      return null;
+    }
+    view.homes = room.homes;
+  }
   if (room.slots !== undefined) {
     const slots = parseSlots(room.slots);
     if (!slots) {
       return null;
     }
     view.slots = slots;
+  }
+  if (room.solvedAt !== undefined) {
+    if (typeof room.solvedAt !== "number") {
+      return null;
+    }
+    view.solvedAt = room.solvedAt;
   }
   if (room.answerDisplay !== undefined) {
     if (typeof room.answerDisplay !== "string") {
@@ -318,6 +332,10 @@ function parseSlots(value: unknown): BoardSlot[] | null {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function isNumberArray(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "number");
 }
 
 function isPlayerRole(value: unknown): value is PlayerRole {

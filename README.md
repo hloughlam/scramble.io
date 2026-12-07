@@ -1,6 +1,6 @@
 # scramble.io
 
-Real-time multiplayer word game. Phase 2 adds the referee: guesses, scoring, skip, and reveal.
+Real-time multiplayer word game. Phase 3 adds timestamp-driven sequential letter swaps.
 
 ## Scripts
 
@@ -36,7 +36,8 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 - Host skip is locked until 30 seconds after the round starts, then allowed even if unused guesses remain (0 points).
 - Playing snapshots include scrambled letters and frozen slots, never `answer` / `answerDisplay`.
 - Matching: case, trim, collapse space, ignore punctuation; accents must match (`Don't` = `dont`, `cafe` ≠ `café`).
-- Letter motion interpolation is a later phase; skip still uses the 30s gate.
+- The scramble is built from non-overlapping pairwise swaps, so each letter moves at most once. Those pairs reverse in a seeded random order. Each swap is at most 3s (including pause); leftover time in the 30s window sits on the solved green board. Skip stays locked until 30s. Only two tiles move at a time. Timing is derived from `motionStartedAt` and `serverNow`. Tiles turn green (`--tile-correct-bg`) when they reach home. Reveal jumps to the solved green board and stays still. Reconnect jumps to the current swap and does not replay.
+- Clients scale a server-defined grid (no wrap). Spaces and punctuation stay frozen, so phrase word counts and lengths stay visible. Duplicate letters are distinct instances.
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
 

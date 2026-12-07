@@ -1,1 +1,8 @@
 @import "tailwindcss";
+
+:root {
+  --tile-bg: #18181b;
+  --tile-fg: #fafafa;
+  --tile-correct-bg: #16a34a;
+  --tile-correct-fg: #fafafa;
+}

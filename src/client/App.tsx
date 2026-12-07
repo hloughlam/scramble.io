@@ -4,8 +4,8 @@ import {
   MIN_COMPETITORS,
   MIN_ROUNDS,
 } from "../shared/constants.js";
-import type { BoardSlot } from "../shared/layout.js";
 import type { RoomSnapshot, ServerMessage } from "../shared/protocol.js";
+import { MotionBoard } from "./board/Board.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send } from "./ws.js";
 
@@ -336,7 +336,14 @@ function Game({
       <p className="text-sm text-zinc-500">Room {snapshot.room.code}</p>
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {snapshot.room.phase !== "results" ? (
-        <Board letters={snapshot.room.letters ?? []} slots={snapshot.room.slots ?? []} />
+        <MotionBoard
+          letters={snapshot.room.letters ?? []}
+          slots={snapshot.room.slots ?? []}
+          homes={snapshot.room.homes ?? []}
+          motionStartedAt={snapshot.room.motionStartedAt ?? snapshot.serverNow}
+          solvedAt={snapshot.room.solvedAt ?? null}
+          serverNow={snapshot.serverNow}
+        />
       ) : null}
       {snapshot.room.phase === "revealing" || snapshot.room.phase === "results" ? (
         <RevealBanner snapshot={snapshot} />
@@ -404,37 +411,6 @@ function RevealBanner({ snapshot }: { snapshot: RoomSnapshot }) {
         <p className="text-lg font-semibold text-zinc-900">{snapshot.room.answerDisplay}</p>
       ) : null}
       <p className="text-sm text-zinc-600">{reason}</p>
-    </div>
-  );
-}
-
-function Board({ letters, slots }: { letters: string[]; slots: BoardSlot[] }) {
-  return (
-    <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-1">
-        {slots.map((slot, index) =>
-          slot.type === "frozen" ? (
-            <span key={`frozen-${index}`} className="px-0.5 text-lg text-zinc-400">
-              {slot.char === " " ? "\u00A0" : slot.char}
-            </span>
-          ) : (
-            <span
-              key={`slot-${index}`}
-              className="inline-flex h-9 w-7 items-center justify-center rounded border border-zinc-300 bg-white"
-            />
-          ),
-        )}
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {letters.map((letter, index) => (
-          <span
-            key={`letter-${index}`}
-            className="inline-flex h-9 w-7 items-center justify-center rounded bg-zinc-900 text-sm font-semibold text-white"
-          >
-            {letter}
-          </span>
-        ))}
-      </div>
     </div>
   );
 }
