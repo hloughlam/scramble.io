@@ -36,7 +36,7 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 - Host skip is locked until 30 seconds after the round starts, then allowed even if unused guesses remain (0 points).
 - Playing snapshots include scrambled letters and frozen slots, never `answer` / `answerDisplay`.
 - Matching: case, trim, collapse space, ignore punctuation; accents must match (`Don't` = `dont`, `cafe` ≠ `café`).
-- Letters un-scramble with sequential pairwise swaps over 30s. Only two tiles move at a time, with a pause between swaps. Timing is derived from `motionStartedAt` and `serverNow`. Reveal jumps to the solved arrangement and stays still. Reconnect jumps to the current swap and does not replay.
+- The scramble is built from non-overlapping pairwise swaps, so each letter moves at most once. Those pairs reverse in a seeded random order over 30s. Only two tiles move at a time, with a pause between swaps. Timing is derived from `motionStartedAt` and `serverNow`. Tiles turn green (`--tile-correct-bg`) when they reach home. Reveal jumps to the solved green board and stays still. Reconnect jumps to the current swap and does not replay.
 - Clients scale a server-defined grid (no wrap). Spaces and punctuation stay frozen, so phrase word counts and lengths stay visible. Duplicate letters are distinct instances.
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.

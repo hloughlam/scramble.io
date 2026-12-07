@@ -66,9 +66,11 @@ export function MotionBoard({
             <div
               key={`cell-${cell.slotIndex}`}
               className={
-                cell.type === "frozen"
-                  ? "absolute flex items-center justify-center text-lg text-zinc-400"
-                  : "absolute rounded border border-zinc-300 bg-white"
+                cell.type === "frozen" && cell.char === " "
+                  ? "absolute"
+                  : cell.type === "frozen"
+                    ? "absolute flex items-center justify-center text-lg text-zinc-400"
+                    : "absolute rounded border border-zinc-300 bg-white"
               }
               style={{
                 left: point.x,
@@ -84,13 +86,17 @@ export function MotionBoard({
         {tiles.map((tile) => (
           <div
             key={`tile-${tile.id}`}
-            className="absolute flex items-center justify-center rounded bg-zinc-900 text-sm font-semibold text-white"
+            className="absolute flex items-center justify-center rounded text-sm font-semibold"
             style={{
               left: tile.x,
               top: tile.y,
               width: BOARD_CELL_SIZE,
               height: BOARD_CELL_SIZE,
               zIndex: tile.moving ? 2 : 1,
+              backgroundColor: tile.correct
+                ? "var(--tile-correct-bg)"
+                : "var(--tile-bg)",
+              color: tile.correct ? "var(--tile-correct-fg)" : "var(--tile-fg)",
             }}
           >
             {tile.char}

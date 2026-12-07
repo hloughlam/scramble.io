@@ -28,9 +28,9 @@ test("duplicate letters are distinct instances", () => {
   assert.deepEqual(board.letters, ["b", "o", "o", "k"]);
 });
 
-test("scrambleLetters permutes with a supplied random source", () => {
+test("scrambleLetters applies disjoint pairwise swaps from a supplied random source", () => {
   const shuffled = scrambleLetters(["a", "b", "c"], () => 0);
-  assert.deepEqual(shuffled, ["b", "c", "a"]);
+  assert.deepEqual(shuffled, ["a", "c", "b"]);
 });
 
 test("assignHomes maps duplicate letters to distinct original indexes", () => {

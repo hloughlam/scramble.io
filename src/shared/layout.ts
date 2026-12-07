@@ -36,6 +36,7 @@ export type LetterTile = {
   x: number;
   y: number;
   moving?: boolean;
+  correct?: boolean;
 };
 
 export function layoutAnswer(answerDisplay: string): BoardLayout {
@@ -52,18 +53,46 @@ export function layoutAnswer(answerDisplay: string): BoardLayout {
   return { letters, slots };
 }
 
+export type ScrambledBoard = {
+  letters: string[];
+  homes: number[];
+};
+
+export function scrambleRound(
+  original: string[],
+  random: () => number = Math.random,
+): ScrambledBoard {
+  const n = original.length;
+  const order = Array.from({ length: n }, (_, index) => index);
+  for (let i = n - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    const current = order[i]!;
+    order[i] = order[j]!;
+    order[j] = current;
+  }
+  const letters = [...original];
+  const homes = original.map((_, index) => index);
+  for (let i = 0; i + 1 < n; i += 2) {
+    const a = order[i]!;
+    const b = order[i + 1]!;
+    if (letters[a] === letters[b]) {
+      continue;
+    }
+    const letter = letters[a]!;
+    letters[a] = letters[b]!;
+    letters[b] = letter;
+    const home = homes[a]!;
+    homes[a] = homes[b]!;
+    homes[b] = home;
+  }
+  return { letters, homes };
+}
+
 export function scrambleLetters(
   letters: string[],
   random: () => number = Math.random,
 ): string[] {
-  const copy = [...letters];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    const current = copy[i]!;
-    copy[i] = copy[j]!;
-    copy[j] = current;
-  }
-  return copy;
+  return scrambleRound(letters, random).letters;
 }
 
 export function assignHomes(original: string[], scrambled: string[]): number[] {

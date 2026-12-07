@@ -13,7 +13,7 @@ import {
 import {
   assignHomes,
   layoutAnswer,
-  scrambleLetters,
+  scrambleRound,
   type BoardSlot,
 } from "../shared/layout.js";
 import { normalizeAnswer, parseNickname } from "../shared/normalize.js";
@@ -99,7 +99,7 @@ export class Room {
   private readonly onExpire: RoomHooks["onExpire"];
   private readonly onPlayerRemoved: RoomHooks["onPlayerRemoved"];
   private readonly nextPrompt: RoomHooks["nextPrompt"];
-  private readonly shuffleLetters: (letters: string[]) => string[];
+  private readonly shuffleLetters: ((letters: string[]) => string[]) | null;
 
   constructor(
     id: string,
@@ -115,7 +115,7 @@ export class Room {
     this.onExpire = hooks.onExpire;
     this.onPlayerRemoved = hooks.onPlayerRemoved;
     this.nextPrompt = hooks.nextPrompt;
-    this.shuffleLetters = hooks.shuffleLetters ?? ((letters) => scrambleLetters(letters));
+    this.shuffleLetters = hooks.shuffleLetters ?? null;
     this.players.set(host.id, host);
   }
 
@@ -359,8 +359,14 @@ export class Room {
     this.answerDisplay = prompt.answerDisplay;
     const layout = layoutAnswer(prompt.answerDisplay);
     this.slots = layout.slots;
-    this.letters = this.shuffleLetters(layout.letters);
-    this.homes = assignHomes(layout.letters, this.letters);
+    if (this.shuffleLetters) {
+      this.letters = this.shuffleLetters(layout.letters);
+      this.homes = assignHomes(layout.letters, this.letters);
+    } else {
+      const scrambled = scrambleRound(layout.letters);
+      this.letters = scrambled.letters;
+      this.homes = scrambled.homes;
+    }
     this.roundGuesses.clear();
     for (const player of this.competitors()) {
       this.roundGuesses.set(player.id, "unused");

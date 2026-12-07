@@ -16,29 +16,64 @@ export type SwapClock = {
   active: { index: number; t: number } | null;
 };
 
-export function swapSequence(homes: number[]): Swap[] {
-  const n = homes.length;
-  const occupant = homes.map((_, index) => index);
-  const location = homes.map((_, index) => index);
-  const whoBelongs = new Array<number>(n);
-  for (let tile = 0; tile < n; tile += 1) {
-    whoBelongs[homes[tile] ?? tile] = tile;
+export function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function boardSeed(
+  letters: string[],
+  homes: number[],
+  motionStartedAt: number,
+): number {
+  const text = `${letters.join("\0")}|${homes.join(",")}|${motionStartedAt}`;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  const swaps: Swap[] = [];
-  for (let cell = 0; cell < n; cell += 1) {
-    const desired = whoBelongs[cell] ?? cell;
-    const current = occupant[cell] ?? cell;
-    if (current === desired) {
+  return hash >>> 0;
+}
+
+export function disjointPairs(homes: number[]): Swap[] {
+  const pairs: Swap[] = [];
+  const seen = homes.map(() => false);
+  for (let i = 0; i < homes.length; i += 1) {
+    if (seen[i]) {
       continue;
     }
-    const other = location[desired] ?? cell;
-    swaps.push({ a: cell, b: other });
-    occupant[other] = current;
-    location[current] = other;
-    occupant[cell] = desired;
-    location[desired] = cell;
+    const j = homes[i] ?? i;
+    seen[i] = true;
+    if (j < 0 || j >= homes.length) {
+      continue;
+    }
+    seen[j] = true;
+    if (i === j || (homes[j] ?? j) !== i) {
+      continue;
+    }
+    pairs.push({ a: Math.min(i, j), b: Math.max(i, j) });
   }
-  return swaps;
+  return pairs;
+}
+
+export function shuffleSwaps(swaps: readonly Swap[], random: () => number): Swap[] {
+  const copy = [...swaps];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    const current = copy[i]!;
+    copy[i] = copy[j]!;
+    copy[j] = current;
+  }
+  return copy;
+}
+
+export function swapSequence(homes: number[], seed = 1): Swap[] {
+  return shuffleSwaps(disjointPairs(homes), mulberry32(seed));
 }
 
 export function applySwaps(occupant: number[], swaps: readonly Swap[]): number[] {
@@ -102,7 +137,7 @@ export function letterTiles(
 ): LetterTile[] {
   const grid = gridFromSlots(slots);
   const letterCells = grid.cells.filter((cell) => cell.type === "letter");
-  const swaps = swapSequence(homes);
+  const swaps = swapSequence(homes, boardSeed(letters, homes, motionStartedAt));
   const solved = solvedAt != null;
   const elapsed = solved
     ? MOTION_MS
@@ -132,12 +167,15 @@ export function letterTiles(
     const toCell = letterCells[toCellIndex] ?? fromCell;
     const from = fromCell ? cellPosition(fromCell.row, fromCell.col) : { x: 0, y: 0 };
     const to = toCell ? cellPosition(toCell.row, toCell.col) : from;
+    const home = homes[tileId] ?? tileId;
+    const correct = solved || (!swapping && fromCellIndex === home);
     return {
       id: tileId,
       char,
       x: from.x + (to.x - from.x) * t,
       y: from.y + (to.y - from.y) * t,
       moving: swapping && t > 0 && t < 1,
+      correct,
     };
   });
 }
