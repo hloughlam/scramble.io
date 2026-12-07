@@ -4,6 +4,12 @@ export type PlayerRole = "competitor" | "spectator";
 export type RoomPhase = "lobby" | "playing" | "revealing" | "results";
 export type RoundGuess = "unused" | "wrong" | "correct" | "forfeited";
 export type RevealReason = "solved" | "skipped" | "exhausted";
+export type ContentMode = "random" | "category";
+
+export type CategoryView = {
+  id: string;
+  name: string;
+};
 
 export type ErrorCode =
   | "invalid_nickname"
@@ -29,7 +35,12 @@ export type ClientMessage =
   | { type: "create_room"; nickname: string }
   | { type: "join_room"; code: string; nickname: string }
   | { type: "resume"; token: string }
-  | { type: "update_settings"; roundCount: number }
+  | {
+      type: "update_settings";
+      roundCount: number;
+      contentMode: ContentMode;
+      categoryId: string | null;
+    }
   | { type: "start_game" }
   | { type: "submit_guess"; text: string }
   | { type: "skip_round" };
@@ -50,6 +61,9 @@ export type RoomView = {
   hostPlayerId: string;
   roundCount: number;
   roundIndex: number;
+  contentMode: ContentMode;
+  categoryId: string | null;
+  categories: CategoryView[];
   players: PlayerView[];
   motionStartedAt?: number;
   skipUnlockedAt?: number;
@@ -113,9 +127,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         ? { type: "resume", token: value.token }
         : null;
     case "update_settings":
-      return typeof value.roundCount === "number"
-        ? { type: "update_settings", roundCount: value.roundCount }
-        : null;
+      return parseUpdateSettings(value);
     case "start_game":
       return { type: "start_game" };
     case "submit_guess":
@@ -189,8 +201,14 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     typeof room.hostPlayerId !== "string" ||
     typeof room.roundCount !== "number" ||
     typeof room.roundIndex !== "number" ||
+    !isContentMode(room.contentMode) ||
+    !isCategoryId(room.categoryId) ||
     !Array.isArray(room.players)
   ) {
+    return null;
+  }
+  const categories = parseCategoryViews(room.categories);
+  if (!categories) {
     return null;
   }
   const players: PlayerView[] = [];
@@ -207,6 +225,9 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     hostPlayerId: room.hostPlayerId,
     roundCount: room.roundCount,
     roundIndex: room.roundIndex,
+    contentMode: room.contentMode,
+    categoryId: room.categoryId,
+    categories,
     players,
   };
   if (room.motionStartedAt !== undefined) {
@@ -280,6 +301,35 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
     },
     room: view,
   };
+}
+
+function parseUpdateSettings(value: Record<string, unknown>): ClientMessage | null {
+  if (typeof value.roundCount !== "number" || !isContentMode(value.contentMode)) {
+    return null;
+  }
+  if (!isCategoryId(value.categoryId)) {
+    return null;
+  }
+  return {
+    type: "update_settings",
+    roundCount: value.roundCount,
+    contentMode: value.contentMode,
+    categoryId: value.categoryId,
+  };
+}
+
+function parseCategoryViews(value: unknown): CategoryView[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const categories: CategoryView[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") {
+      return null;
+    }
+    categories.push({ id: entry.id, name: entry.name });
+  }
+  return categories;
 }
 
 function parsePlayerView(value: unknown): PlayerView | null {
@@ -363,4 +413,12 @@ function isRoundGuess(value: unknown): value is RoundGuess | null {
 
 function isRevealReason(value: unknown): value is RevealReason {
   return value === "solved" || value === "skipped" || value === "exhausted";
+}
+
+function isContentMode(value: unknown): value is ContentMode {
+  return value === "random" || value === "category";
+}
+
+function isCategoryId(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
 }

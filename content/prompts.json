@@ -1,0 +1,242 @@
+[
+  {
+    "id": "dont-panic",
+    "categoryId": "phrases",
+    "answerDisplay": "Don't Panic",
+    "enabled": true
+  },
+  {
+    "id": "hello-world",
+    "categoryId": "phrases",
+    "answerDisplay": "Hello World",
+    "enabled": true
+  },
+  {
+    "id": "piece-of-cake",
+    "categoryId": "phrases",
+    "answerDisplay": "Piece of Cake",
+    "enabled": true
+  },
+  {
+    "id": "break-the-ice",
+    "categoryId": "phrases",
+    "answerDisplay": "Break the Ice",
+    "enabled": true
+  },
+  {
+    "id": "once-in-a-lifetime",
+    "categoryId": "phrases",
+    "answerDisplay": "Once in a Lifetime",
+    "enabled": true
+  },
+  {
+    "id": "better-late-than-never",
+    "categoryId": "phrases",
+    "answerDisplay": "Better Late Than Never",
+    "enabled": true
+  },
+  {
+    "id": "hold-your-horses",
+    "categoryId": "phrases",
+    "answerDisplay": "Hold Your Horses",
+    "enabled": true
+  },
+  {
+    "id": "spill-the-beans",
+    "categoryId": "phrases",
+    "answerDisplay": "Spill the Beans",
+    "enabled": true
+  },
+  {
+    "id": "bite-the-bullet",
+    "categoryId": "phrases",
+    "answerDisplay": "Bite the Bullet",
+    "enabled": true
+  },
+  {
+    "id": "under-the-weather",
+    "categoryId": "phrases",
+    "answerDisplay": "Under the Weather",
+    "enabled": true
+  },
+  {
+    "id": "on-cloud-nine",
+    "categoryId": "phrases",
+    "answerDisplay": "On Cloud Nine",
+    "enabled": true
+  },
+  {
+    "id": "hit-the-road",
+    "categoryId": "phrases",
+    "answerDisplay": "Hit the Road",
+    "enabled": true
+  },
+  {
+    "id": "keep-it-simple",
+    "categoryId": "phrases",
+    "answerDisplay": "Keep It Simple",
+    "enabled": true
+  },
+  {
+    "id": "out-of-the-blue",
+    "categoryId": "phrases",
+    "answerDisplay": "Out of the Blue",
+    "enabled": true
+  },
+  {
+    "id": "cool-as-a-cucumber",
+    "categoryId": "phrases",
+    "answerDisplay": "Cool as a Cucumber",
+    "enabled": true
+  },
+  {
+    "id": "cut-to-the-chase",
+    "categoryId": "phrases",
+    "answerDisplay": "Cut to the Chase",
+    "enabled": true
+  },
+  {
+    "id": "a-stones-throw",
+    "categoryId": "phrases",
+    "answerDisplay": "A Stone's Throw",
+    "enabled": true
+  },
+  {
+    "id": "the-ball-is-in-your-court",
+    "categoryId": "phrases",
+    "answerDisplay": "The Ball is in Your Court",
+    "enabled": true
+  },
+  {
+    "id": "a-blessing-in-disguise",
+    "categoryId": "phrases",
+    "answerDisplay": "A Blessing in Disguise",
+    "enabled": true
+  },
+  {
+    "id": "the-quick-brown-fox",
+    "categoryId": "phrases",
+    "answerDisplay": "The Quick Brown Fox",
+    "enabled": true
+  },
+  {
+    "id": "toothbrush",
+    "categoryId": "bathroom",
+    "answerDisplay": "Toothbrush",
+    "enabled": true
+  },
+  {
+    "id": "toilet-paper",
+    "categoryId": "bathroom",
+    "answerDisplay": "Toilet Paper",
+    "enabled": true
+  },
+  {
+    "id": "bath-towel",
+    "categoryId": "bathroom",
+    "answerDisplay": "Bath Towel",
+    "enabled": true
+  },
+  {
+    "id": "shower-curtain",
+    "categoryId": "bathroom",
+    "answerDisplay": "Shower Curtain",
+    "enabled": true
+  },
+  {
+    "id": "soap-dish",
+    "categoryId": "bathroom",
+    "answerDisplay": "Soap Dish",
+    "enabled": true
+  },
+  {
+    "id": "hand-mirror",
+    "categoryId": "bathroom",
+    "answerDisplay": "Hand Mirror",
+    "enabled": true
+  },
+  {
+    "id": "cotton-swabs",
+    "categoryId": "bathroom",
+    "answerDisplay": "Cotton Swabs",
+    "enabled": true
+  },
+  {
+    "id": "rubber-duck",
+    "categoryId": "bathroom",
+    "answerDisplay": "Rubber Duck",
+    "enabled": true
+  },
+  {
+    "id": "cutting-board",
+    "categoryId": "kitchen",
+    "answerDisplay": "Cutting Board",
+    "enabled": true
+  },
+  {
+    "id": "rolling-pin",
+    "categoryId": "kitchen",
+    "answerDisplay": "Rolling Pin",
+    "enabled": true
+  },
+  {
+    "id": "mixing-bowl",
+    "categoryId": "kitchen",
+    "answerDisplay": "Mixing Bowl",
+    "enabled": true
+  },
+  {
+    "id": "oven-mitt",
+    "categoryId": "kitchen",
+    "answerDisplay": "Oven Mitt",
+    "enabled": true
+  },
+  {
+    "id": "wooden-spoon",
+    "categoryId": "kitchen",
+    "answerDisplay": "Wooden Spoon",
+    "enabled": true
+  },
+  {
+    "id": "coffee-mug",
+    "categoryId": "kitchen",
+    "answerDisplay": "Coffee Mug",
+    "enabled": true
+  },
+  {
+    "id": "frying-pan",
+    "categoryId": "kitchen",
+    "answerDisplay": "Frying Pan",
+    "enabled": true
+  },
+  {
+    "id": "dish-towel",
+    "categoryId": "kitchen",
+    "answerDisplay": "Dish Towel",
+    "enabled": true
+  },
+  {
+    "id": "open-source",
+    "categoryId": null,
+    "answerDisplay": "Open Source",
+    "enabled": true
+  },
+  {
+    "id": "high-five",
+    "categoryId": null,
+    "answerDisplay": "High Five",
+    "enabled": true
+  },
+  {
+    "id": "secret-handshake",
+    "categoryId": "archive",
+    "answerDisplay": "Secret Handshake",
+    "enabled": true
+  },
+  {
+    "id": "retired-ladle",
+    "categoryId": "kitchen",
+    "answerDisplay": "Retired Ladle",
+    "enabled": false
+  }
+]

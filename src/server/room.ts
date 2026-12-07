@@ -18,6 +18,7 @@ import {
 } from "../shared/layout.js";
 import { normalizeAnswer, parseNickname } from "../shared/normalize.js";
 import type {
+  ContentMode,
   ErrorCode,
   PlayerRole,
   RevealReason,
@@ -28,7 +29,12 @@ import type {
   ServerMessage,
 } from "../shared/protocol.js";
 import type { Clock } from "./clock.js";
-import type { Prompt } from "./content.js";
+import type { Catalog, Prompt } from "./content.js";
+import {
+  enabledPromptPool,
+  listPlayableCategories,
+  validateContentSettings,
+} from "./content.js";
 
 export type RoomPlayer = {
   id: string;
@@ -54,12 +60,23 @@ export type RoomOk<T> = {
 
 export type RoomResult<T> = RoomOk<T> | RoomError;
 
+export type RoomSettings = {
+  roundCount: number;
+  contentMode?: ContentMode;
+  categoryId?: string | null;
+};
+
 type RoomHooks = {
   clock: Clock;
   emitTo: (playerId: string, message: ServerMessage) => void;
   onExpire: () => void;
   onPlayerRemoved: (playerId: string) => void;
-  nextPrompt: (usedIds: readonly string[]) => Prompt;
+  catalog: Catalog;
+  nextPrompt: (
+    usedIds: readonly string[],
+    mode: ContentMode,
+    categoryId: string | null,
+  ) => Prompt;
   shuffleLetters?: (letters: string[]) => string[];
 };
 
@@ -78,6 +95,8 @@ export class Room {
   private phase: RoomPhase = "lobby";
   private hostPlayerId: string;
   private roundCount = DEFAULT_ROUNDS;
+  private contentMode: ContentMode = "random";
+  private categoryId: string | null = null;
   private currentRound = 0;
   private expired = false;
   private motionStartedAt: number | null = null;
@@ -98,6 +117,7 @@ export class Room {
   private readonly emitTo: RoomHooks["emitTo"];
   private readonly onExpire: RoomHooks["onExpire"];
   private readonly onPlayerRemoved: RoomHooks["onPlayerRemoved"];
+  private readonly catalog: Catalog;
   private readonly nextPrompt: RoomHooks["nextPrompt"];
   private readonly shuffleLetters: ((letters: string[]) => string[]) | null;
 
@@ -114,6 +134,7 @@ export class Room {
     this.emitTo = hooks.emitTo;
     this.onExpire = hooks.onExpire;
     this.onPlayerRemoved = hooks.onPlayerRemoved;
+    this.catalog = hooks.catalog;
     this.nextPrompt = hooks.nextPrompt;
     this.shuffleLetters = hooks.shuffleLetters ?? null;
     this.players.set(host.id, host);
@@ -160,22 +181,35 @@ export class Room {
     return { ok: true, value: player };
   }
 
-  updateSettings(playerId: string, roundCount: number): RoomResult<void> {
+  updateSettings(playerId: string, settings: RoomSettings): RoomResult<void> {
     const auth = this.requireHost(playerId);
     if (!auth.ok) {
       return auth;
     }
     if (this.phase !== "lobby") {
-      return fail("already_started", "Round count is locked after the game starts.");
+      return fail("already_started", "Settings are locked after the game starts.");
     }
     if (
-      !Number.isInteger(roundCount) ||
-      roundCount < MIN_ROUNDS ||
-      roundCount > MAX_ROUNDS
+      !Number.isInteger(settings.roundCount) ||
+      settings.roundCount < MIN_ROUNDS ||
+      settings.roundCount > MAX_ROUNDS
     ) {
       return fail("invalid_settings", "Round count must be an integer from 1 to 20.");
     }
-    this.roundCount = roundCount;
+    const contentMode = settings.contentMode ?? this.contentMode;
+    const categoryId =
+      contentMode === "random"
+        ? null
+        : settings.categoryId !== undefined
+          ? settings.categoryId
+          : this.categoryId;
+    const contentError = validateContentSettings(this.catalog, contentMode, categoryId);
+    if (contentError) {
+      return fail("invalid_settings", contentError);
+    }
+    this.roundCount = settings.roundCount;
+    this.contentMode = contentMode;
+    this.categoryId = categoryId;
     this.publish();
     return { ok: true, value: undefined };
   }
@@ -194,6 +228,14 @@ export class Room {
     }
     if (connected > MAX_COMPETITORS) {
       return fail("room_full", "This room already has 8 competitors.");
+    }
+    const contentError = validateContentSettings(
+      this.catalog,
+      this.contentMode,
+      this.categoryId,
+    );
+    if (contentError) {
+      return fail("invalid_settings", contentError);
     }
     this.startRound();
     return { ok: true, value: undefined };
@@ -292,6 +334,9 @@ export class Room {
       hostPlayerId: this.hostPlayerId,
       roundCount: this.roundCount,
       roundIndex: this.currentRound,
+      contentMode: this.contentMode,
+      categoryId: this.categoryId,
+      categories: listPlayableCategories(this.catalog),
       players: [...this.players.values()].map((player) => ({
         playerId: player.id,
         nickname: player.nickname,
@@ -345,6 +390,18 @@ export class Room {
     }
   }
 
+  private takePrompt(): Prompt {
+    const pool = enabledPromptPool(this.catalog, this.contentMode, this.categoryId);
+    const poolIds = new Set(pool.map((prompt) => prompt.id));
+    const usedInPool = this.usedPromptIds.filter((id) => poolIds.has(id));
+    if (poolIds.size > 0 && usedInPool.length >= poolIds.size) {
+      this.usedPromptIds = [];
+    }
+    const prompt = this.nextPrompt(this.usedPromptIds, this.contentMode, this.categoryId);
+    this.usedPromptIds.push(prompt.id);
+    return prompt;
+  }
+
   private startRound(): void {
     this.currentRound += 1;
     this.phase = "playing";
@@ -354,8 +411,7 @@ export class Room {
     this.winnerPlayerId = null;
     this.revealReason = null;
     this.clearRevealTimer();
-    const prompt = this.nextPrompt(this.usedPromptIds);
-    this.usedPromptIds.push(prompt.id);
+    const prompt = this.takePrompt();
     this.answerDisplay = prompt.answerDisplay;
     const layout = layoutAnswer(prompt.answerDisplay);
     this.slots = layout.slots;

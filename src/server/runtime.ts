@@ -3,7 +3,9 @@ import type { Server } from "node:http";
 import type { ServerMessage } from "../shared/protocol.js";
 import type { Clock } from "./clock.js";
 import { systemClock } from "./clock.js";
-import type { Prompt } from "./content.js";
+import type { ContentMode } from "../shared/protocol.js";
+import type { Catalog, Prompt } from "./content.js";
+import { loadCatalog } from "./content.js";
 import { createApp } from "./http.js";
 import { RoomRegistry } from "./rooms.js";
 import { SessionStore } from "./sessions.js";
@@ -20,7 +22,12 @@ export type Runtime = {
 
 export function createRuntime(
   clock: Clock = systemClock,
-  nextPrompt?: (usedIds: readonly string[]) => Prompt,
+  nextPrompt?: (
+    usedIds: readonly string[],
+    mode: ContentMode,
+    categoryId: string | null,
+  ) => Prompt,
+  catalog: Catalog = loadCatalog(),
 ): Runtime {
   const sessions = new SessionStore();
   const hub = createSocketHub();
@@ -30,6 +37,7 @@ export function createRuntime(
     emitTo: (playerId, message) => {
       hub.sendTo(playerId, message);
     },
+    catalog,
     nextPrompt,
   });
   hub.bindRooms(rooms);

@@ -4,9 +4,28 @@ import { DISCONNECT_GRACE_MS, MOTION_MS, REVEAL_MS } from "../shared/constants.j
 import { letterTiles } from "../shared/swaps.js";
 import type { ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
+import { parseCatalog, samplePrompt, type Catalog } from "./content.js";
 import { createHostPlayer, Room } from "./room.js";
 
-function setup(nickname = "Ada", answers = ["Don't Panic", "Hello World", "Piece of Cake"]) {
+const TEST_CATALOG = parseCatalog(
+  [
+    { id: "phrases", slug: "phrases", name: "Phrases", enabled: true },
+    { id: "bathroom", slug: "bathroom", name: "Bathroom", enabled: true },
+  ],
+  [
+    { id: "dont-panic", categoryId: "phrases", answerDisplay: "Don't Panic", enabled: true },
+    { id: "hello-world", categoryId: "phrases", answerDisplay: "Hello World", enabled: true },
+    { id: "piece-of-cake", categoryId: "phrases", answerDisplay: "Piece of Cake", enabled: true },
+    { id: "toothbrush", categoryId: "bathroom", answerDisplay: "Toothbrush", enabled: true },
+    { id: "soap-dish", categoryId: "bathroom", answerDisplay: "Soap Dish", enabled: true },
+  ],
+);
+
+function setup(
+  nickname = "Ada",
+  answers = ["Don't Panic", "Hello World", "Piece of Cake"],
+  catalog: Catalog = TEST_CATALOG,
+) {
   const clock = createFakeClock(10_000);
   const messages: { playerId: string; message: ServerMessage }[] = [];
   const removed: string[] = [];
@@ -29,6 +48,7 @@ function setup(nickname = "Ada", answers = ["Don't Panic", "Hello World", "Piece
     onPlayerRemoved: (playerId) => {
       removed.push(playerId);
     },
+    catalog,
     nextPrompt: () => {
       const answerDisplay = answers[promptIndex % answers.length]!;
       const id = `prompt-${promptIndex}`;
@@ -128,13 +148,13 @@ test("joins after start become spectators, ninth spectator rejected", () => {
 
 test("host can set round count 1-20 in lobby and it locks after start", () => {
   const { room, host, join } = setup();
-  assert.equal(room.updateSettings(host.id, 7).ok, true);
+  assert.equal(room.updateSettings(host.id, { roundCount: 7 }).ok, true);
   assert.equal(room.snapshotFor(host.id)?.room.roundCount, 7);
-  const bad = room.updateSettings(host.id, 21);
+  const bad = room.updateSettings(host.id, { roundCount: 21 });
   assert.equal(bad.ok, false);
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
-  const locked = room.updateSettings(host.id, 3);
+  const locked = room.updateSettings(host.id, { roundCount: 3 });
   assert.equal(locked.ok, false);
   if (!locked.ok) {
     assert.equal(locked.code, "already_started");
@@ -472,7 +492,7 @@ test("late resume after forfeit keeps seat and score and cannot guess", () => {
 test("late resume in a later round restores one new guess and keeps score", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
-  assert.equal(room.updateSettings(host.id, 2).ok, true);
+  assert.equal(room.updateSettings(host.id, { roundCount: 2 }).ok, true);
   assert.equal(room.startGame(host.id).ok, true);
   const competitor = room.getPlayer("p2");
   assert.ok(competitor);
@@ -579,7 +599,7 @@ test("spectators cannot guess", () => {
 test("reveal lasts 4s then starts the next round or results", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
-  assert.equal(room.updateSettings(host.id, 1).ok, true);
+  assert.equal(room.updateSettings(host.id, { roundCount: 1 }).ok, true);
   assert.equal(room.startGame(host.id).ok, true);
   assert.equal(room.submitGuess(host.id, "Don't Panic").ok, true);
   clock.advance(REVEAL_MS - 1);
@@ -649,6 +669,102 @@ test("skip reveal immediately displays the solved arrangement", () => {
     revealed.map((tile) => [tile.id, tile.x, tile.y]),
     finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
+});
+
+test("lobby snapshots include content mode and playable categories", () => {
+  const { room, host } = setup();
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.contentMode, "random");
+  assert.equal(snapshot.room.categoryId, null);
+  assert.deepEqual(snapshot.room.categories, [
+    { id: "phrases", name: "Phrases" },
+    { id: "bathroom", name: "Bathroom" },
+  ]);
+});
+
+test("host can lock random vs category settings at start", () => {
+  const { room, host, join } = setup();
+  const missing = room.updateSettings(host.id, {
+    roundCount: 5,
+    contentMode: "category",
+    categoryId: null,
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) {
+    assert.equal(missing.code, "invalid_settings");
+  }
+  const unknown = room.updateSettings(host.id, {
+    roundCount: 5,
+    contentMode: "category",
+    categoryId: "nope",
+  });
+  assert.equal(unknown.ok, false);
+  join("p2", "Blair");
+  const saved = room.updateSettings(host.id, {
+    roundCount: 3,
+    contentMode: "category",
+    categoryId: "bathroom",
+  });
+  assert.equal(saved.ok, true);
+  const snapshot = room.snapshotFor(host.id);
+  assert.equal(snapshot?.room.contentMode, "category");
+  assert.equal(snapshot?.room.categoryId, "bathroom");
+  assert.equal(snapshot?.room.roundCount, 3);
+  assert.equal(room.startGame(host.id).ok, true);
+  const locked = room.updateSettings(host.id, {
+    roundCount: 1,
+    contentMode: "random",
+    categoryId: null,
+  });
+  assert.equal(locked.ok, false);
+  if (!locked.ok) {
+    assert.equal(locked.code, "already_started");
+  }
+  const playing = room.snapshotFor(host.id);
+  assert.equal(playing?.room.contentMode, "category");
+  assert.equal(playing?.room.categoryId, "bathroom");
+  assert.equal("answerDisplay" in (playing?.room ?? {}), false);
+});
+
+test("category mode samples only that category and resets after exhaustion", () => {
+  const clock = createFakeClock(10_000);
+  const hostResult = createHostPlayer("host", "Ada", clock.now());
+  assert.equal(hostResult.ok, true);
+  if (!hostResult.ok) {
+    throw new Error("expected host");
+  }
+  const room = new Room("room-1", "ABCD", hostResult.value, {
+    clock,
+    emitTo: () => {},
+    onExpire: () => {},
+    onPlayerRemoved: () => {},
+    catalog: TEST_CATALOG,
+    nextPrompt: (usedIds, mode, categoryId) =>
+      samplePrompt(TEST_CATALOG, { usedIds, mode, categoryId }, () => 0),
+    shuffleLetters: (letters) => letters,
+  });
+  assert.equal(room.join("p2", "Blair").ok, true);
+  assert.equal(
+    room.updateSettings(hostResult.value.id, {
+      roundCount: 3,
+      contentMode: "category",
+      categoryId: "bathroom",
+    }).ok,
+    true,
+  );
+  assert.equal(room.startGame(hostResult.value.id).ok, true);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "Toothbrush");
+  clock.advance(MOTION_MS);
+  assert.equal(room.skipRound(hostResult.value.id).ok, true);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.answerDisplay, "Toothbrush");
+  clock.advance(REVEAL_MS);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "SoapDish");
+  clock.advance(MOTION_MS);
+  assert.equal(room.skipRound(hostResult.value.id).ok, true);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.answerDisplay, "Soap Dish");
+  clock.advance(REVEAL_MS);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "Toothbrush");
 });
 
 test("exhausted reveal immediately displays the solved arrangement", () => {
