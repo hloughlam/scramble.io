@@ -41,7 +41,12 @@ export type ClientMessage =
       contentMode: ContentMode;
       categoryId: string | null;
     }
-  | { type: "start_game" }
+  | {
+      type: "start_game";
+      roundCount?: number;
+      contentMode?: ContentMode;
+      categoryId?: string | null;
+    }
   | { type: "submit_guess"; text: string }
   | { type: "skip_round" };
 
@@ -130,7 +135,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case "update_settings":
       return parseUpdateSettings(value);
     case "start_game":
-      return { type: "start_game" };
+      return parseStartGame(value);
     case "submit_guess":
       return typeof value.text === "string"
         ? { type: "submit_guess", text: value.text }
@@ -305,7 +310,11 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
   };
 }
 
-function parseUpdateSettings(value: Record<string, unknown>): ClientMessage | null {
+function parseSettingsFields(value: Record<string, unknown>): {
+  roundCount: number;
+  contentMode: ContentMode;
+  categoryId: string | null;
+} | null {
   if (typeof value.roundCount !== "number" || !isContentMode(value.contentMode)) {
     return null;
   }
@@ -313,11 +322,31 @@ function parseUpdateSettings(value: Record<string, unknown>): ClientMessage | nu
     return null;
   }
   return {
-    type: "update_settings",
     roundCount: value.roundCount,
     contentMode: value.contentMode,
     categoryId: value.categoryId,
   };
+}
+
+function parseUpdateSettings(value: Record<string, unknown>): ClientMessage | null {
+  const settings = parseSettingsFields(value);
+  if (!settings) {
+    return null;
+  }
+  return { type: "update_settings", ...settings };
+}
+
+function parseStartGame(value: Record<string, unknown>): ClientMessage | null {
+  const hasSettings =
+    "roundCount" in value || "contentMode" in value || "categoryId" in value;
+  if (!hasSettings) {
+    return { type: "start_game" };
+  }
+  const settings = parseSettingsFields(value);
+  if (!settings) {
+    return null;
+  }
+  return { type: "start_game", ...settings };
 }
 
 function parseCategoryViews(value: unknown): CategoryView[] | null {

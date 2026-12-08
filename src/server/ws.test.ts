@@ -289,3 +289,67 @@ test("ping does not reset idle expiry", async () => {
     server.close();
   }
 });
+
+test("start_game applies unsaved lobby settings", async () => {
+  const runtime = createRuntime();
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const ada = connect(port);
+    await once(ada.socket, "open");
+    await waitFor(ada.inbox, "connected");
+    ada.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
+    const granted = await waitFor(ada.inbox, "session_granted");
+    assert.equal(granted.type, "session_granted");
+    if (granted.type !== "session_granted") {
+      return;
+    }
+    await waitFor(ada.inbox, "room_snapshot");
+
+    const blair = connect(port);
+    await once(blair.socket, "open");
+    blair.socket.send(
+      JSON.stringify({ type: "join_room", code: granted.code, nickname: "Blair" }),
+    );
+    await waitFor(blair.inbox, "session_granted");
+    await waitFor(blair.inbox, "room_snapshot");
+
+    const beforeInvalid = ada.inbox.length;
+    ada.socket.send(
+      JSON.stringify({
+        type: "start_game",
+        roundCount: 8,
+        contentMode: "category",
+        categoryId: null,
+      }),
+    );
+    const rejected = await waitFor(ada.inbox, "error", beforeInvalid);
+    assert.equal(rejected.type, "error");
+    if (rejected.type === "error") {
+      assert.equal(rejected.code, "invalid_settings");
+    }
+
+    const beforeStart = ada.inbox.length;
+    ada.socket.send(
+      JSON.stringify({
+        type: "start_game",
+        roundCount: 2,
+        contentMode: "category",
+        categoryId: "bathroom",
+      }),
+    );
+    const playing = await waitFor(ada.inbox, "room_snapshot", beforeStart);
+    assert.equal(playing.type, "room_snapshot");
+    if (playing.type === "room_snapshot") {
+      assert.equal(playing.room.phase, "playing");
+      assert.equal(playing.room.roundCount, 2);
+      assert.equal(playing.room.contentMode, "category");
+      assert.equal(playing.room.categoryId, "bathroom");
+    }
+  } finally {
+    runtime.closeAll();
+    server.close();
+  }
+});

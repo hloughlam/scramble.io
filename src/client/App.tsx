@@ -26,6 +26,7 @@ export function App() {
   const [roundCount, setRoundCount] = useState(5);
   const [contentMode, setContentMode] = useState<ContentMode>("random");
   const [categoryId, setCategoryId] = useState("");
+  const settingsSeedRef = useRef<string | null>(null);
   codeRef.current = code;
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export function App() {
         setStatus,
         setCode,
         codeRef,
+        settingsSeedRef,
       });
     });
     socketRef.current = socket;
@@ -82,7 +84,12 @@ export function App() {
   function onStart(): void {
     const current = socketRef.current;
     if (current) {
-      send(current, { type: "start_game" });
+      send(current, {
+        type: "start_game",
+        roundCount,
+        contentMode,
+        categoryId: contentMode === "category" ? categoryId || null : null,
+      });
     }
   }
 
@@ -216,6 +223,7 @@ function applyMessage(
     setStatus: (value: SocketStatus) => void;
     setCode: (value: string) => void;
     codeRef: { current: string };
+    settingsSeedRef: { current: string | null };
   },
 ): void {
   switch (message.type) {
@@ -234,13 +242,27 @@ function applyMessage(
       handlers.setCode(message.code);
       handlers.setError(null);
       break;
-    case "room_snapshot":
+    case "room_snapshot": {
       handlers.setSnapshot(message);
-      handlers.setRoundCount(message.room.roundCount);
-      handlers.setContentMode(message.room.contentMode);
-      handlers.setCategoryId(message.room.categoryId ?? "");
+      const youAreHost = message.room.players.some(
+        (player) => player.playerId === message.you.playerId && player.isHost,
+      );
+      const seedKey = `${message.room.code}:${message.you.playerId}`;
+      const keepLocalLobbyForm =
+        message.room.phase === "lobby" &&
+        youAreHost &&
+        handlers.settingsSeedRef.current === seedKey;
+      if (!keepLocalLobbyForm) {
+        handlers.setRoundCount(message.room.roundCount);
+        handlers.setContentMode(message.room.contentMode);
+        handlers.setCategoryId(message.room.categoryId ?? "");
+        if (message.room.phase === "lobby" && youAreHost) {
+          handlers.settingsSeedRef.current = seedKey;
+        }
+      }
       handlers.setError(null);
       break;
+    }
     case "session_replaced":
       handlers.setStatus("replaced");
       break;
