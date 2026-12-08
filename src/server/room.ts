@@ -268,6 +268,7 @@ export class Room {
     if (!normalized) {
       return fail("invalid_guess", "Enter a guess.");
     }
+    this.touch();
     if (this.answerDisplay && normalized === normalizeAnswer(this.answerDisplay)) {
       this.roundGuesses.set(player.id, "correct");
       this.beginReveal("solved", player.id);
@@ -296,6 +297,7 @@ export class Room {
     ) {
       return fail("skip_locked", "Skip is available after the letters finish moving.");
     }
+    this.touch();
     this.beginReveal("skipped", null);
     return { ok: true, value: undefined };
   }

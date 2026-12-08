@@ -820,3 +820,41 @@ test("results stay until idle expiry even with connected competitors", () => {
   assert.equal(isExpired(), true);
 });
 
+test("accepted incorrect guess resets idle expiry", () => {
+  const { room, host, join, clock, isExpired } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(room.submitGuess(host.id, "nope").ok, true);
+  assert.equal(room.getPhase(), "playing");
+  clock.advance(1);
+  assert.equal(isExpired(), false);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(isExpired(), true);
+});
+
+test("accepted skip resets idle expiry", () => {
+  const { room, host, join, clock, isExpired } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(room.skipRound(host.id).ok, true);
+  clock.advance(1);
+  assert.equal(isExpired(), false);
+  clock.advance(REVEAL_MS);
+  clock.advance(IDLE_ROOM_MS);
+  assert.equal(isExpired(), true);
+});
+
+test("rejected guess or skip does not reset idle expiry", () => {
+  const { room, host, join, clock, isExpired } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(room.submitGuess(host.id, "").ok, false);
+  assert.equal(room.skipRound("p2").ok, false);
+  assert.equal(isExpired(), false);
+  clock.advance(1);
+  assert.equal(isExpired(), true);
+});
+
