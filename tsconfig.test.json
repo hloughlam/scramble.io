@@ -1,8 +1,9 @@
 {
   "extends": "./tsconfig.server.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    "lib": ["ES2022", "DOM"]
   },
-  "include": ["src/server", "src/shared"],
+  "include": ["src/server", "src/shared", "src/client/*.test.ts"],
   "exclude": []
 }
