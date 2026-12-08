@@ -80,14 +80,14 @@ test("replacing a socket does not leave the old interval running", (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const previous = new FakeSocket();
   const next = new FakeSocket();
-  startPingInterval(previous);
+  const stopPrevious = startPingInterval(previous);
   previous.open();
   assert.equal(pingCount(previous), 1);
 
   startPingInterval(next);
   next.open();
-  previous.close();
   assert.equal(pingCount(next), 1);
+  stopPrevious();
 
   t.mock.timers.tick(PING_INTERVAL_MS);
   assert.equal(pingCount(previous), 1);
