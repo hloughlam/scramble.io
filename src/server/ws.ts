@@ -46,6 +46,10 @@ export function createSocketHub() {
       send(socket, { type: "pong", serverNow: Date.now() });
       return;
     }
+    if (!accepting) {
+      send(socket, { type: "server_restarting" });
+      return;
+    }
 
     const boundId = playerBySocket.get(socket);
 

@@ -1,6 +1,6 @@
 # scramble.io
 
-Real-time multiplayer word game. Phase 4 loads JSON prompt catalogs and lets the host choose Random or a category.
+Real-time multiplayer word game. Phase 5 ships one in-memory Fly.io Machine with idle room expiry.
 
 ## Scripts
 
@@ -12,6 +12,19 @@ npm test
 npm run build
 npm start          # production server (serves dist/client)
 ```
+
+## Deploy
+
+One process, one Fly.io Machine. HTTPS and WSS terminate at Fly; the app listens on `PORT` (3000). In-memory rooms die on restart.
+
+```bash
+npm run build
+docker build -t scramble.io .
+fly launch --copy-config   # first time; creates the app if needed
+fly deploy
+```
+
+Keep `auto_stop_machines = "off"` and `min_machines_running = 1` so WebSocket connections are not dropped by autostop.
 
 ## Environment
 
@@ -39,7 +52,9 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 - The scramble is built from non-overlapping pairwise swaps, so each letter moves at most once. Those pairs reverse in a seeded random order. Each swap is at most 3s (including pause); leftover time in the 30s window sits on the solved green board. Skip stays locked until 30s. Only two tiles move at a time. Timing is derived from `motionStartedAt` and `serverNow`. Tiles turn green (`--tile-correct-bg`) when they reach home. Reveal jumps to the solved green board and stays still. Reconnect jumps to the current swap and does not replay.
 - Clients scale a server-defined grid (no wrap). Spaces and punctuation stay frozen, so phrase word counts and lengths stay visible. Duplicate letters are distinct instances.
 
-Content lives in `content/categories.json` and `content/prompts.json`, loaded once at server boot. Disabled categories and prompts are skipped. Random draws from every enabled prompt, including uncategorized ones. Category mode draws only from the selected category. Each room excludes used prompt IDs until that pool is exhausted, then the exclusion set resets. Hosts pick Random or a category in the lobby; those settings lock with round count when the game starts.
+Content lives in `content/categories.json` and `content/prompts.json`, loaded once at server boot. Disabled categories and prompts are skipped. Random draws from every enabled prompt, including uncategorized ones. Category mode draws only from the selected category. Each room excludes used prompt IDs until that pool is exhausted, then the exclusion set resets. Hosts pick Random or a category in the lobby; those settings lock with round count when the game starts. Start uses the last saved settings, so click Save before Start if you changed them.
+
+Rooms with no join, settings, start, guess, skip, or resume activity expire after 10 minutes, including occupied results screens. The room code stays retired for another 10 minutes. SIGTERM broadcasts `server_restarting`, refuses new rooms, and exits.
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
 

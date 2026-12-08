@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DISCONNECT_GRACE_MS, MOTION_MS, REVEAL_MS } from "../shared/constants.js";
+import {
+  DISCONNECT_GRACE_MS,
+  IDLE_ROOM_MS,
+  MOTION_MS,
+  REVEAL_MS,
+} from "../shared/constants.js";
 import { letterTiles } from "../shared/swaps.js";
 import type { ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
@@ -785,5 +790,33 @@ test("exhausted reveal immediately displays the solved arrangement", () => {
     revealed.map((tile) => [tile.id, tile.x, tile.y]),
     finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
+});
+
+test("idle lobby expires after 10 minutes and activity resets the timer", () => {
+  const { room, host, join, clock, isExpired, messages } = setup();
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(isExpired(), false);
+  assert.equal(join("p2", "Blair").ok, true);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(isExpired(), false);
+  clock.advance(1);
+  assert.equal(isExpired(), true);
+  assert.equal(room.onReconnect(host.id).ok, false);
+  assert.ok(messages.some((entry) => entry.message.type === "room_ended"));
+});
+
+test("results stay until idle expiry even with connected competitors", () => {
+  const { room, host, join, clock, isExpired } = setup();
+  join("p2", "Blair");
+  assert.equal(room.updateSettings(host.id, { roundCount: 1 }).ok, true);
+  assert.equal(room.startGame(host.id).ok, true);
+  assert.equal(room.submitGuess(host.id, "Don't Panic").ok, true);
+  clock.advance(REVEAL_MS);
+  assert.equal(room.getPhase(), "results");
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(isExpired(), false);
+  assert.equal(room.getPlayer(host.id)?.connected, true);
+  clock.advance(1);
+  assert.equal(isExpired(), true);
 });
 

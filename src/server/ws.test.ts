@@ -214,3 +214,24 @@ test("first correct guess scores and playing snapshots omit the answer", async (
     server.close();
   }
 });
+
+test("stopAccepting refuses new rooms on existing sockets", async () => {
+  const runtime = createRuntime();
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const client = connect(port);
+    await once(client.socket, "open");
+    await waitFor(client.inbox, "connected");
+    runtime.stopAccepting();
+    const before = client.inbox.length;
+    client.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
+    const message = await waitFor(client.inbox, "server_restarting", before);
+    assert.equal(message.type, "server_restarting");
+  } finally {
+    runtime.closeAll();
+    server.close();
+  }
+});

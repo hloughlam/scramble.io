@@ -7,6 +7,9 @@ export const systemClock: Clock = {
   now: () => Date.now(),
   setTimeout: (callback, delayMs) => {
     const timer = setTimeout(callback, delayMs);
+    // The HTTP server keeps the process alive. Unref so idle-room
+    // timers do not pin test processes after the listener closes.
+    timer.unref();
     return () => {
       clearTimeout(timer);
     };
