@@ -241,3 +241,20 @@ test("active late resume after 45s restores the same playerId", () => {
     assert.equal(late.value.playerId, joined.value.playerId);
   }
 });
+
+test("boot catalog is exposed on new rooms", () => {
+  const { rooms } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const snapshot = created.value.room.snapshotFor(created.value.playerId);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.contentMode, "random");
+  assert.equal(snapshot.room.categoryId, null);
+  assert.deepEqual(
+    snapshot.room.categories.map((category) => category.name),
+    ["Phrases", "Bathroom", "Kitchen"],
+  );
+});

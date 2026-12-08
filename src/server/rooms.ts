@@ -5,9 +5,14 @@ import {
   RETIRED_CODE_HOLD_MS,
 } from "../shared/constants.js";
 import { normalizeRoomCode } from "../shared/normalize.js";
-import type { ErrorCode } from "../shared/protocol.js";
+import type { ContentMode, ErrorCode } from "../shared/protocol.js";
 import type { Clock } from "./clock.js";
-import { createPromptSampler } from "./content.js";
+import {
+  createPromptSampler,
+  loadCatalog,
+  type Catalog,
+  type Prompt,
+} from "./content.js";
 import { createHostPlayer, Room, type RoomResult } from "./room.js";
 import type { SessionStore } from "./sessions.js";
 
@@ -22,7 +27,12 @@ type RoomsHooks = {
   clock: Clock;
   sessions: SessionStore;
   emitTo: (playerId: string, message: import("../shared/protocol.js").ServerMessage) => void;
-  nextPrompt?: (usedIds: readonly string[]) => import("./content.js").Prompt;
+  catalog?: Catalog;
+  nextPrompt?: (
+    usedIds: readonly string[],
+    mode: ContentMode,
+    categoryId: string | null,
+  ) => Prompt;
 };
 
 function fail(code: ErrorCode, message: string): RoomResult<never> {
@@ -37,14 +47,22 @@ export class RoomRegistry {
   private readonly clock: Clock;
   private readonly sessions: SessionStore;
   private readonly emitTo: RoomsHooks["emitTo"];
-  private readonly nextPrompt: (usedIds: readonly string[]) => import("./content.js").Prompt;
+  private readonly catalog: Catalog;
+  private readonly nextPrompt: (
+    usedIds: readonly string[],
+    mode: ContentMode,
+    categoryId: string | null,
+  ) => Prompt;
 
   constructor(hooks: RoomsHooks) {
     this.clock = hooks.clock;
     this.sessions = hooks.sessions;
     this.emitTo = hooks.emitTo;
-    const sampler = createPromptSampler();
-    this.nextPrompt = hooks.nextPrompt ?? ((usedIds) => sampler.next(usedIds));
+    this.catalog = hooks.catalog ?? loadCatalog();
+    const sampler = createPromptSampler(this.catalog);
+    this.nextPrompt =
+      hooks.nextPrompt ??
+      ((usedIds, mode, categoryId) => sampler.next(usedIds, mode, categoryId));
   }
 
   getByPlayer(playerId: string): Room | undefined {
@@ -70,6 +88,7 @@ export class RoomRegistry {
         this.playerRoom.delete(removedId);
         this.sessions.revokeByPlayer(removedId);
       },
+      catalog: this.catalog,
       nextPrompt: this.nextPrompt,
     });
     this.rooms.set(id, room);

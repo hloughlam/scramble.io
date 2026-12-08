@@ -72,7 +72,11 @@ export function createSocketHub() {
         return;
       }
       if (message.type === "update_settings") {
-        const result = room.updateSettings(boundId, message.roundCount);
+        const result = room.updateSettings(boundId, {
+          roundCount: message.roundCount,
+          contentMode: message.contentMode,
+          categoryId: message.categoryId,
+        });
         if (!result.ok) {
           send(socket, { type: "error", code: result.code, message: result.message });
         }

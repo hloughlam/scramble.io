@@ -1,6 +1,6 @@
 # scramble.io
 
-Real-time multiplayer word game. Phase 3 adds timestamp-driven sequential letter swaps.
+Real-time multiplayer word game. Phase 4 loads JSON prompt catalogs and lets the host choose Random or a category.
 
 ## Scripts
 
@@ -38,6 +38,8 @@ In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the No
 - Matching: case, trim, collapse space, ignore punctuation; accents must match (`Don't` = `dont`, `cafe` ≠ `café`).
 - The scramble is built from non-overlapping pairwise swaps, so each letter moves at most once. Those pairs reverse in a seeded random order. Each swap is at most 3s (including pause); leftover time in the 30s window sits on the solved green board. Skip stays locked until 30s. Only two tiles move at a time. Timing is derived from `motionStartedAt` and `serverNow`. Tiles turn green (`--tile-correct-bg`) when they reach home. Reveal jumps to the solved green board and stays still. Reconnect jumps to the current swap and does not replay.
 - Clients scale a server-defined grid (no wrap). Spaces and punctuation stay frozen, so phrase word counts and lengths stay visible. Duplicate letters are distinct instances.
+
+Content lives in `content/categories.json` and `content/prompts.json`, loaded once at server boot. Disabled categories and prompts are skipped. Random draws from every enabled prompt, including uncategorized ones. Category mode draws only from the selected category. Each room excludes used prompt IDs until that pool is exhausted, then the exclusion set resets. Hosts pick Random or a category in the lobby; those settings lock with round count when the game starts.
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
 

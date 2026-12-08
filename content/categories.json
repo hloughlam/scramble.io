@@ -1,0 +1,26 @@
+[
+  {
+    "id": "phrases",
+    "slug": "phrases",
+    "name": "Phrases",
+    "enabled": true
+  },
+  {
+    "id": "bathroom",
+    "slug": "bathroom",
+    "name": "Bathroom",
+    "enabled": true
+  },
+  {
+    "id": "kitchen",
+    "slug": "kitchen",
+    "name": "Kitchen",
+    "enabled": true
+  },
+  {
+    "id": "archive",
+    "slug": "archive",
+    "name": "Archive",
+    "enabled": false
+  }
+]

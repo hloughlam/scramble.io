@@ -4,7 +4,11 @@ import {
   MIN_COMPETITORS,
   MIN_ROUNDS,
 } from "../shared/constants.js";
-import type { RoomSnapshot, ServerMessage } from "../shared/protocol.js";
+import type {
+  ContentMode,
+  RoomSnapshot,
+  ServerMessage,
+} from "../shared/protocol.js";
 import { MotionBoard } from "./board/Board.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send } from "./ws.js";
@@ -20,6 +24,8 @@ export function App() {
   const [nickname, setNickname] = useState("");
   const [code, setCode] = useState("");
   const [roundCount, setRoundCount] = useState(5);
+  const [contentMode, setContentMode] = useState<ContentMode>("random");
+  const [categoryId, setCategoryId] = useState("");
   codeRef.current = code;
 
   useEffect(() => {
@@ -28,6 +34,8 @@ export function App() {
         setError,
         setSnapshot,
         setRoundCount,
+        setContentMode,
+        setCategoryId,
         setStatus,
         setCode,
         codeRef,
@@ -78,10 +86,15 @@ export function App() {
     }
   }
 
-  function onSaveRounds(): void {
+  function onSaveSettings(): void {
     const current = socketRef.current;
     if (current) {
-      send(current, { type: "update_settings", roundCount });
+      send(current, {
+        type: "update_settings",
+        roundCount,
+        contentMode,
+        categoryId: contentMode === "category" ? categoryId || null : null,
+      });
     }
   }
 
@@ -124,8 +137,12 @@ export function App() {
         snapshot={snapshot}
         error={error}
         roundCount={roundCount}
+        contentMode={contentMode}
+        categoryId={categoryId}
         onRoundCount={setRoundCount}
-        onSaveRounds={onSaveRounds}
+        onContentMode={setContentMode}
+        onCategoryId={setCategoryId}
+        onSaveSettings={onSaveSettings}
         onStart={onStart}
       />
     );
@@ -184,6 +201,8 @@ function applyMessage(
     setError: (value: string | null) => void;
     setSnapshot: (value: RoomSnapshot) => void;
     setRoundCount: (value: number) => void;
+    setContentMode: (value: ContentMode) => void;
+    setCategoryId: (value: string) => void;
     setStatus: (value: SocketStatus) => void;
     setCode: (value: string) => void;
     codeRef: { current: string };
@@ -208,6 +227,8 @@ function applyMessage(
     case "room_snapshot":
       handlers.setSnapshot(message);
       handlers.setRoundCount(message.room.roundCount);
+      handlers.setContentMode(message.room.contentMode);
+      handlers.setCategoryId(message.room.categoryId ?? "");
       handlers.setError(null);
       break;
     case "session_replaced":
@@ -230,19 +251,37 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function contentLabel(snapshot: RoomSnapshot): string {
+  if (snapshot.room.contentMode === "random") {
+    return "Random prompts";
+  }
+  const selected = snapshot.room.categories.find(
+    (category) => category.id === snapshot.room.categoryId,
+  );
+  return selected ? selected.name : "Category";
+}
+
 function Lobby({
   snapshot,
   error,
   roundCount,
+  contentMode,
+  categoryId,
   onRoundCount,
-  onSaveRounds,
+  onContentMode,
+  onCategoryId,
+  onSaveSettings,
   onStart,
 }: {
   snapshot: RoomSnapshot;
   error: string | null;
   roundCount: number;
+  contentMode: ContentMode;
+  categoryId: string;
   onRoundCount: (value: number) => void;
-  onSaveRounds: () => void;
+  onContentMode: (value: ContentMode) => void;
+  onCategoryId: (value: string) => void;
+  onSaveSettings: () => void;
   onStart: () => void;
 }) {
   const you = snapshot.room.players.find(
@@ -262,28 +301,70 @@ function Lobby({
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       <PlayerList snapshot={snapshot} />
       {you?.isHost && snapshot.room.phase === "lobby" ? (
-        <div className="flex items-end gap-2">
-          <label className="grid flex-1 gap-1 text-sm">
-            <span className="text-zinc-500">Rounds</span>
-            <input
-              className="rounded-md border border-zinc-300 px-3 py-2"
-              type="number"
-              min={MIN_ROUNDS}
-              max={MAX_ROUNDS}
-              value={roundCount}
-              onChange={(event) => onRoundCount(Number(event.target.value))}
-            />
-          </label>
-          <button
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm"
-            type="button"
-            onClick={onSaveRounds}
-          >
-            Save
-          </button>
+        <div className="grid gap-3">
+          <div className="flex items-end gap-2">
+            <label className="grid flex-1 gap-1 text-sm">
+              <span className="text-zinc-500">Rounds</span>
+              <input
+                className="rounded-md border border-zinc-300 px-3 py-2"
+                type="number"
+                min={MIN_ROUNDS}
+                max={MAX_ROUNDS}
+                value={roundCount}
+                onChange={(event) => onRoundCount(Number(event.target.value))}
+              />
+            </label>
+            <button
+              className="rounded-md border border-zinc-300 px-3 py-2 text-sm"
+              type="button"
+              onClick={onSaveSettings}
+            >
+              Save
+            </button>
+          </div>
+          <fieldset className="grid gap-2 text-sm">
+            <legend className="text-zinc-500">Prompts</legend>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="contentMode"
+                checked={contentMode === "random"}
+                onChange={() => onContentMode("random")}
+              />
+              Random
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="contentMode"
+                checked={contentMode === "category"}
+                onChange={() => onContentMode("category")}
+              />
+              Category
+            </label>
+            {contentMode === "category" ? (
+              <label className="grid gap-1">
+                <span className="text-zinc-500">Category</span>
+                <select
+                  className="rounded-md border border-zinc-300 px-3 py-2"
+                  value={categoryId}
+                  onChange={(event) => onCategoryId(event.target.value)}
+                >
+                  <option value="">Select a category</option>
+                  {snapshot.room.categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </fieldset>
         </div>
       ) : (
-        <p className="text-sm text-zinc-500">{snapshot.room.roundCount} rounds</p>
+        <p className="text-sm text-zinc-500">
+          {snapshot.room.roundCount} rounds · {contentLabel(snapshot)}
+        </p>
       )}
       {you?.isHost && snapshot.room.phase === "lobby" ? (
         <button
