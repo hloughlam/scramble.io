@@ -47,6 +47,32 @@ test("update_settings requires content mode and category id", () => {
   );
 });
 
+test("start_game may omit settings or carry a complete lobby form", () => {
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: "start_game" })), {
+    type: "start_game",
+  });
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({
+        type: "start_game",
+        roundCount: 3,
+        contentMode: "category",
+        categoryId: "bathroom",
+      }),
+    ),
+    {
+      type: "start_game",
+      roundCount: 3,
+      contentMode: "category",
+      categoryId: "bathroom",
+    },
+  );
+  assert.equal(
+    parseClientMessage(JSON.stringify({ type: "start_game", roundCount: 3 })),
+    null,
+  );
+});
+
 test("playing snapshots keep content fields and omit the answer", () => {
   const parsed = parseServerMessage(
     JSON.stringify({

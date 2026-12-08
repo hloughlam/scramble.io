@@ -87,7 +87,17 @@ export function createSocketHub() {
         return;
       }
       if (message.type === "start_game") {
-        const result = room.startGame(boundId);
+        const settings =
+          message.roundCount !== undefined &&
+          message.contentMode !== undefined &&
+          "categoryId" in message
+            ? {
+                roundCount: message.roundCount,
+                contentMode: message.contentMode,
+                categoryId: message.categoryId,
+              }
+            : undefined;
+        const result = room.startGame(boundId, settings);
         if (!result.ok) {
           send(socket, { type: "error", code: result.code, message: result.message });
         }

@@ -191,36 +191,16 @@ export class Room {
     if (!auth.ok) {
       return auth;
     }
-    if (this.phase !== "lobby") {
-      return fail("already_started", "Settings are locked after the game starts.");
+    const applied = this.applyLobbySettings(settings);
+    if (!applied.ok) {
+      return applied;
     }
-    if (
-      !Number.isInteger(settings.roundCount) ||
-      settings.roundCount < MIN_ROUNDS ||
-      settings.roundCount > MAX_ROUNDS
-    ) {
-      return fail("invalid_settings", "Round count must be an integer from 1 to 20.");
-    }
-    const contentMode = settings.contentMode ?? this.contentMode;
-    const categoryId =
-      contentMode === "random"
-        ? null
-        : settings.categoryId !== undefined
-          ? settings.categoryId
-          : this.categoryId;
-    const contentError = validateContentSettings(this.catalog, contentMode, categoryId);
-    if (contentError) {
-      return fail("invalid_settings", contentError);
-    }
-    this.roundCount = settings.roundCount;
-    this.contentMode = contentMode;
-    this.categoryId = categoryId;
     this.touch();
     this.publish();
     return { ok: true, value: undefined };
   }
 
-  startGame(playerId: string): RoomResult<void> {
+  startGame(playerId: string, settings?: RoomSettings): RoomResult<void> {
     const auth = this.requireHost(playerId);
     if (!auth.ok) {
       return auth;
@@ -235,13 +215,20 @@ export class Room {
     if (connected > MAX_COMPETITORS) {
       return fail("room_full", "This room already has 8 competitors.");
     }
-    const contentError = validateContentSettings(
-      this.catalog,
-      this.contentMode,
-      this.categoryId,
-    );
-    if (contentError) {
-      return fail("invalid_settings", contentError);
+    if (settings) {
+      const applied = this.applyLobbySettings(settings);
+      if (!applied.ok) {
+        return applied;
+      }
+    } else {
+      const contentError = validateContentSettings(
+        this.catalog,
+        this.contentMode,
+        this.categoryId,
+      );
+      if (contentError) {
+        return fail("invalid_settings", contentError);
+      }
     }
     this.startRound();
     return { ok: true, value: undefined };
@@ -526,6 +513,34 @@ export class Room {
     };
     this.players.set(id, player);
     return player;
+  }
+
+  private applyLobbySettings(settings: RoomSettings): RoomResult<void> {
+    if (this.phase !== "lobby") {
+      return fail("already_started", "Settings are locked after the game starts.");
+    }
+    if (
+      !Number.isInteger(settings.roundCount) ||
+      settings.roundCount < MIN_ROUNDS ||
+      settings.roundCount > MAX_ROUNDS
+    ) {
+      return fail("invalid_settings", "Round count must be an integer from 1 to 20.");
+    }
+    const contentMode = settings.contentMode ?? this.contentMode;
+    const categoryId =
+      contentMode === "random"
+        ? null
+        : settings.categoryId !== undefined
+          ? settings.categoryId
+          : this.categoryId;
+    const contentError = validateContentSettings(this.catalog, contentMode, categoryId);
+    if (contentError) {
+      return fail("invalid_settings", contentError);
+    }
+    this.roundCount = settings.roundCount;
+    this.contentMode = contentMode;
+    this.categoryId = categoryId;
+    return { ok: true, value: undefined };
   }
 
   private requireHost(playerId: string): RoomResult<RoomPlayer> {

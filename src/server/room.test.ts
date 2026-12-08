@@ -732,6 +732,46 @@ test("host can lock random vs category settings at start", () => {
   assert.equal("answerDisplay" in (playing?.room ?? {}), false);
 });
 
+test("start applies unsaved lobby settings and rejects invalid ones without starting", () => {
+  const { room, host, join } = setup();
+  join("p2", "Blair");
+  assert.equal(
+    room.updateSettings(host.id, {
+      roundCount: 5,
+      contentMode: "random",
+      categoryId: null,
+    }).ok,
+    true,
+  );
+  const invalid = room.startGame(host.id, {
+    roundCount: 8,
+    contentMode: "category",
+    categoryId: null,
+  });
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) {
+    assert.equal(invalid.code, "invalid_settings");
+  }
+  const afterInvalid = room.snapshotFor(host.id);
+  assert.equal(afterInvalid?.room.phase, "lobby");
+  assert.equal(afterInvalid?.room.roundCount, 5);
+  assert.equal(afterInvalid?.room.contentMode, "random");
+  assert.equal(afterInvalid?.room.categoryId, null);
+  assert.equal(
+    room.startGame(host.id, {
+      roundCount: 3,
+      contentMode: "category",
+      categoryId: "bathroom",
+    }).ok,
+    true,
+  );
+  const playing = room.snapshotFor(host.id);
+  assert.equal(playing?.room.phase, "playing");
+  assert.equal(playing?.room.roundCount, 3);
+  assert.equal(playing?.room.contentMode, "category");
+  assert.equal(playing?.room.categoryId, "bathroom");
+});
+
 test("category mode samples only that category and resets after exhaustion", () => {
   const clock = createFakeClock(10_000);
   const hostResult = createHostPlayer("host", "Ada", clock.now());
