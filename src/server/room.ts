@@ -297,7 +297,6 @@ export class Room {
     ) {
       return fail("skip_locked", "Skip is available after the letters finish moving.");
     }
-    this.touch();
     this.beginReveal("skipped", null);
     return { ok: true, value: undefined };
   }

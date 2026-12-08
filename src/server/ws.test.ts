@@ -3,7 +3,9 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
+import { IDLE_ROOM_MS } from "../shared/constants.js";
 import { parseServerMessage, type ServerMessage } from "../shared/protocol.js";
+import { createFakeClock } from "./clock.js";
 import { createRuntime, listen } from "./runtime.js";
 
 async function waitFor(
@@ -230,6 +232,58 @@ test("stopAccepting refuses new rooms on existing sockets", async () => {
     client.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
     const message = await waitFor(client.inbox, "server_restarting", before);
     assert.equal(message.type, "server_restarting");
+  } finally {
+    runtime.closeAll();
+    server.close();
+  }
+});
+
+test("ping does not reset idle expiry", async () => {
+  const clock = createFakeClock(1_000);
+  const runtime = createRuntime(clock, () => ({
+    id: "dont-panic",
+    answerDisplay: "Don't Panic",
+  }));
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const ada = connect(port);
+    await once(ada.socket, "open");
+    await waitFor(ada.inbox, "connected");
+    ada.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
+    const granted = await waitFor(ada.inbox, "session_granted");
+    assert.equal(granted.type, "session_granted");
+    if (granted.type !== "session_granted") {
+      return;
+    }
+    await waitFor(ada.inbox, "room_snapshot");
+
+    const blair = connect(port);
+    await once(blair.socket, "open");
+    blair.socket.send(
+      JSON.stringify({ type: "join_room", code: granted.code, nickname: "Blair" }),
+    );
+    await waitFor(blair.inbox, "session_granted");
+    await waitFor(blair.inbox, "room_snapshot");
+
+    const beforeStart = ada.inbox.length;
+    ada.socket.send(JSON.stringify({ type: "start_game" }));
+    const playing = await waitFor(ada.inbox, "room_snapshot", beforeStart);
+    assert.equal(playing.type, "room_snapshot");
+    if (playing.type === "room_snapshot") {
+      assert.equal(playing.room.phase, "playing");
+    }
+
+    clock.advance(IDLE_ROOM_MS - 1);
+    const beforePing = ada.inbox.length;
+    ada.socket.send(JSON.stringify({ type: "ping" }));
+    const pong = await waitFor(ada.inbox, "pong", beforePing);
+    assert.equal(pong.type, "pong");
+    clock.advance(1);
+    const ended = await waitFor(ada.inbox, "room_ended", beforePing);
+    assert.equal(ended.type, "room_ended");
   } finally {
     runtime.closeAll();
     server.close();
