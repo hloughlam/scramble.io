@@ -11,7 +11,7 @@ import type {
 } from "../shared/protocol.js";
 import { MotionBoard } from "./board/Board.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
-import { connect, send } from "./ws.js";
+import { connect, send, startPingInterval } from "./ws.js";
 
 type SocketStatus = "connecting" | "open" | "replaced" | "restarting" | "ended" | "closed";
 
@@ -44,9 +44,9 @@ export function App() {
       });
     });
     socketRef.current = socket;
+    const stopPing = startPingInterval(socket);
     socket.addEventListener("open", () => {
       setStatus("open");
-      send(socket, { type: "ping" });
     });
     socket.addEventListener("close", () => {
       setStatus((current) =>
@@ -54,6 +54,7 @@ export function App() {
       );
     });
     return () => {
+      stopPing();
       socket.close();
     };
   }, []);
