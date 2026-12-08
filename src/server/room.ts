@@ -1,6 +1,7 @@
 import {
   DEFAULT_ROUNDS,
   DISCONNECT_GRACE_MS,
+  IDLE_ROOM_MS,
   MAX_COMPETITORS,
   MAX_GUESS_LENGTH,
   MAX_ROUNDS,
@@ -110,6 +111,7 @@ export class Room {
   private winnerPlayerId: string | null = null;
   private revealReason: RevealReason | null = null;
   private cancelReveal: (() => void) | null = null;
+  private cancelIdle: (() => void) | null = null;
   private readonly roundGuesses = new Map<string, RoundGuess>();
   private readonly players = new Map<string, RoomPlayer>();
   private readonly graceCancels = new Map<string, () => void>();
@@ -138,6 +140,7 @@ export class Room {
     this.nextPrompt = hooks.nextPrompt;
     this.shuffleLetters = hooks.shuffleLetters ?? null;
     this.players.set(host.id, host);
+    this.touch();
   }
 
   getPhase(): RoomPhase {
@@ -169,6 +172,7 @@ export class Room {
         return fail("room_full", "This room already has 8 competitors.");
       }
       const player = this.addPlayer(playerId, parsed.display, parsed.key, "competitor");
+      this.touch();
       this.publish();
       return { ok: true, value: player };
     }
@@ -177,6 +181,7 @@ export class Room {
       return fail("spectators_full", "This room already has 8 spectators.");
     }
     const player = this.addPlayer(playerId, parsed.display, parsed.key, "spectator");
+    this.touch();
     this.publish();
     return { ok: true, value: player };
   }
@@ -210,6 +215,7 @@ export class Room {
     this.roundCount = settings.roundCount;
     this.contentMode = contentMode;
     this.categoryId = categoryId;
+    this.touch();
     this.publish();
     return { ok: true, value: undefined };
   }
@@ -262,6 +268,7 @@ export class Room {
     if (!normalized) {
       return fail("invalid_guess", "Enter a guess.");
     }
+    this.touch();
     if (this.answerDisplay && normalized === normalizeAnswer(this.answerDisplay)) {
       this.roundGuesses.set(player.id, "correct");
       this.beginReveal("solved", player.id);
@@ -290,6 +297,7 @@ export class Room {
     ) {
       return fail("skip_locked", "Skip is available after the letters finish moving.");
     }
+    this.touch();
     this.beginReveal("skipped", null);
     return { ok: true, value: undefined };
   }
@@ -319,6 +327,7 @@ export class Room {
     this.cancelGrace(player.id);
     player.connected = true;
     player.disconnectedAt = null;
+    this.touch();
     this.publish();
     return { ok: true, value: player };
   }
@@ -402,6 +411,24 @@ export class Room {
     return prompt;
   }
 
+  private touch(): void {
+    if (this.expired) {
+      return;
+    }
+    this.clearIdleTimer();
+    this.cancelIdle = this.clock.setTimeout(() => {
+      this.cancelIdle = null;
+      this.expire();
+    }, IDLE_ROOM_MS);
+  }
+
+  private clearIdleTimer(): void {
+    if (this.cancelIdle) {
+      this.cancelIdle();
+      this.cancelIdle = null;
+    }
+  }
+
   private startRound(): void {
     this.currentRound += 1;
     this.phase = "playing";
@@ -427,6 +454,7 @@ export class Room {
     for (const player of this.competitors()) {
       this.roundGuesses.set(player.id, "unused");
     }
+    this.touch();
     this.publish();
   }
 
@@ -447,6 +475,7 @@ export class Room {
       this.cancelReveal = null;
       this.finishReveal();
     }, REVEAL_MS);
+    this.touch();
     this.publish();
   }
 
@@ -456,6 +485,7 @@ export class Room {
     }
     if (this.currentRound >= this.roundCount) {
       this.phase = "results";
+      this.touch();
       this.publish();
       return;
     }
@@ -637,6 +667,10 @@ export class Room {
     }
     this.expired = true;
     this.clearRevealTimer();
+    this.clearIdleTimer();
+    for (const player of this.players.values()) {
+      this.emitTo(player.id, { type: "room_ended" });
+    }
     for (const playerId of [...this.graceCancels.keys()]) {
       this.cancelGrace(playerId);
     }

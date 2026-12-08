@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseClientMessage, parseServerMessage } from "./protocol.js";
 
+test("room_ended is a server message", () => {
+  assert.deepEqual(parseServerMessage(JSON.stringify({ type: "room_ended" })), {
+    type: "room_ended",
+  });
+});
+
 test("update_settings requires content mode and category id", () => {
   assert.equal(
     parseClientMessage(JSON.stringify({ type: "update_settings", roundCount: 5 })),

@@ -13,7 +13,7 @@ import { MotionBoard } from "./board/Board.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send } from "./ws.js";
 
-type SocketStatus = "connecting" | "open" | "replaced" | "restarting" | "closed";
+type SocketStatus = "connecting" | "open" | "replaced" | "restarting" | "ended" | "closed";
 
 export function App() {
   const socketRef = useRef<WebSocket | null>(null);
@@ -118,6 +118,16 @@ export function App() {
         <p className="text-sm text-zinc-600">
           This room is open in another browser tab. Close this tab or refresh
           to take over again.
+        </p>
+      </Shell>
+    );
+  }
+
+  if (status === "ended") {
+    return (
+      <Shell title="Room ended">
+        <p className="text-sm text-zinc-600">
+          This room is no longer available. Refresh to create or join another.
         </p>
       </Shell>
     );
@@ -236,6 +246,12 @@ function applyMessage(
       break;
     case "server_restarting":
       handlers.setStatus("restarting");
+      break;
+    case "room_ended":
+      if (handlers.codeRef.current.trim()) {
+        clearSession(handlers.codeRef.current);
+      }
+      handlers.setStatus("ended");
       break;
     default:
       break;

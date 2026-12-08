@@ -92,6 +92,7 @@ export type ServerMessage =
   | { type: "connected" }
   | { type: "pong"; serverNow: number }
   | { type: "server_restarting" }
+  | { type: "room_ended" }
   | { type: "session_granted"; playerId: string; token: string; code: string }
   | { type: "session_replaced" }
   | { type: "error"; code: ErrorCode; message: string }
@@ -154,6 +155,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   switch (value.type) {
     case "connected":
     case "server_restarting":
+    case "room_ended":
     case "session_replaced":
       return { type: value.type };
     case "pong":

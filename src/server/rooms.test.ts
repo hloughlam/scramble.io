@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DISCONNECT_GRACE_MS,
+  IDLE_ROOM_MS,
   RETIRED_CODE_HOLD_MS,
 } from "../shared/constants.js";
 import type { ServerMessage } from "../shared/protocol.js";
@@ -257,4 +258,25 @@ test("boot catalog is exposed on new rooms", () => {
     snapshot.room.categories.map((category) => category.name),
     ["Phrases", "Bathroom", "Kitchen"],
   );
+});
+
+test("idle expiry retires the code for 10 minutes", () => {
+  const { rooms, clock } = setup();
+  const created = rooms.create("Ada");
+  assert.ok(created.ok);
+  if (!created.ok) {
+    return;
+  }
+  const { code, token } = created.value;
+  clock.advance(IDLE_ROOM_MS);
+  const late = rooms.resume(token);
+  assert.equal(late.ok, false);
+  if (!late.ok) {
+    assert.equal(late.code, "resume_failed");
+  }
+  assert.equal(rooms.codeUnavailable(code), true);
+  clock.advance(RETIRED_CODE_HOLD_MS - 1);
+  assert.equal(rooms.codeUnavailable(code), true);
+  clock.advance(1);
+  assert.equal(rooms.codeUnavailable(code), false);
 });
