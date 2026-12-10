@@ -3,6 +3,7 @@ import { BOARD_CELL_SIZE, MOTION_MS } from "../../shared/constants.js";
 import {
   boardPixelSize,
   cellPosition,
+  displayBoardText,
   gridFromSlots,
   type BoardSlot,
 } from "../../shared/layout.js";
@@ -79,7 +80,9 @@ export function MotionBoard({
                 height: BOARD_CELL_SIZE,
               }}
             >
-              {cell.type === "frozen" && cell.char !== " " ? cell.char : null}
+              {cell.type === "frozen" && cell.char !== " "
+                ? displayBoardText(cell.char)
+                : null}
             </div>
           );
         })}
@@ -99,7 +102,7 @@ export function MotionBoard({
               color: tile.correct ? "var(--tile-correct-fg)" : "var(--tile-fg)",
             }}
           >
-            {tile.char}
+            {displayBoardText(tile.char)}
           </div>
         ))}
       </div>

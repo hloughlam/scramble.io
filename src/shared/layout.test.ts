@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BOARD_COLUMNS, MOTION_MS } from "./constants.js";
 import {
   assignHomes,
+  displayBoardText,
   gridFromSlots,
   layoutAnswer,
   scrambleLetters,
@@ -26,6 +27,17 @@ test("layout freezes spaces and punctuation and keeps letters movable", () => {
 test("duplicate letters are distinct instances", () => {
   const board = layoutAnswer("book");
   assert.deepEqual(board.letters, ["b", "o", "o", "k"]);
+});
+
+test("displayBoardText uppercases letters and leaves matching data unchanged", () => {
+  const board = layoutAnswer("Don't Panic");
+  assert.deepEqual(
+    board.letters,
+    ["D", "o", "n", "t", "P", "a", "n", "i", "c"],
+  );
+  assert.equal(displayBoardText("o"), "O");
+  assert.equal(displayBoardText("Don't Panic"), "DON'T PANIC");
+  assert.equal(displayBoardText("café"), "CAFÉ");
 });
 
 test("scrambleLetters applies disjoint pairwise swaps from a supplied random source", () => {
