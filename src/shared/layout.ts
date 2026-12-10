@@ -53,6 +53,10 @@ export function layoutAnswer(answerDisplay: string): BoardLayout {
   return { letters, slots };
 }
 
+export function displayBoardText(text: string): string {
+  return text.toLocaleUpperCase("en");
+}
+
 export type ScrambledBoard = {
   letters: string[];
   homes: number[];

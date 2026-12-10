@@ -554,6 +554,10 @@ test("skip at 29s is rejected and skip at 30s reveals with 0 points", () => {
   const { room, host, join, clock } = setup();
   join("p2", "Blair");
   assert.equal(room.startGame(host.id).ok, true);
+  const started = room.snapshotFor(host.id);
+  assert.ok(started);
+  assert.equal(typeof started.room.motionStartedAt, "number");
+  assert.equal(started.room.skipUnlockedAt, (started.room.motionStartedAt ?? 0) + MOTION_MS);
   clock.advance(MOTION_MS - 1);
   const early = room.skipRound(host.id);
   assert.equal(early.ok, false);

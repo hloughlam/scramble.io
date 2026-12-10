@@ -9,6 +9,7 @@ import type {
   RoomSnapshot,
   ServerMessage,
 } from "../shared/protocol.js";
+import { displayBoardText } from "../shared/layout.js";
 import { MotionBoard } from "./board/Board.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send, startPingInterval } from "./ws.js";
@@ -528,7 +529,9 @@ function RevealBanner({ snapshot }: { snapshot: RoomSnapshot }) {
   return (
     <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-3">
       {snapshot.room.answerDisplay ? (
-        <p className="text-lg font-semibold text-zinc-900">{snapshot.room.answerDisplay}</p>
+        <p className="text-lg font-semibold text-zinc-900">
+          {displayBoardText(snapshot.room.answerDisplay)}
+        </p>
       ) : null}
       <p className="text-sm text-zinc-600">{reason}</p>
     </div>

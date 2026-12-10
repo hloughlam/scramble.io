@@ -239,8 +239,11 @@ test("phrase word lengths and boundaries stay fixed throughout the animation", (
 });
 
 test("short sequences cap each swap instead of stretching across 30s", () => {
+  assert.equal(MOTION_MS, 30_000);
+  assert.equal(MAX_SWAP_PERIOD_MS, 4_000);
   assert.equal(swapPeriodMs(1), MAX_SWAP_PERIOD_MS);
   assert.equal(swapPeriodMs(2), MAX_SWAP_PERIOD_MS);
+  assert.equal(swapMoveMs(1), 3_000);
   assert.ok(swapPeriodMs(2) < MOTION_MS / 2);
   assert.equal(swapPeriodMs(20), MOTION_MS / 20);
   assert.deepEqual(swapClock(MAX_SWAP_PERIOD_MS * 2, 2), {
