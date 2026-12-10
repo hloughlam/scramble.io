@@ -11,10 +11,15 @@ import type {
 } from "../shared/protocol.js";
 import { displayBoardText } from "../shared/layout.js";
 import { MotionBoard } from "./board/Board.js";
+import {
+  createSocketController,
+  shouldReconnect,
+  storedResumeToken,
+} from "./reconnect.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send, startPingInterval } from "./ws.js";
 
-type SocketStatus = "connecting" | "open" | "replaced" | "restarting" | "ended" | "closed";
+type SocketStatus = "connecting" | "open" | "replaced" | "ended" | "closed";
 
 export function App() {
   const socketRef = useRef<WebSocket | null>(null);
@@ -28,35 +33,51 @@ export function App() {
   const [contentMode, setContentMode] = useState<ContentMode>("random");
   const [categoryId, setCategoryId] = useState("");
   const settingsSeedRef = useRef<string | null>(null);
+  const haltRef = useRef<string | null>(null);
+  const autoResumeRef = useRef(false);
   codeRef.current = code;
 
   useEffect(() => {
-    const socket = connect((message) => {
-      applyMessage(message, {
-        setError,
-        setSnapshot,
-        setRoundCount,
-        setContentMode,
-        setCategoryId,
-        setStatus,
-        setCode,
-        codeRef,
-        settingsSeedRef,
-      });
+    const controller = createSocketController({
+      connect: () =>
+        connect((message) => {
+          applyMessage(message, {
+            setError,
+            setSnapshot,
+            setRoundCount,
+            setContentMode,
+            setCategoryId,
+            setStatus,
+            setCode,
+            codeRef,
+            settingsSeedRef,
+            haltRef,
+            autoResumeRef,
+          });
+        }),
+      startPingInterval,
+      shouldReconnect: () => shouldReconnect(haltRef.current),
+      onConnecting: () => {
+        setStatus((current) =>
+          current === "replaced" || current === "ended" || current === "closed"
+            ? current
+            : "connecting",
+        );
+      },
+      onOpen: (socket) => {
+        socketRef.current = socket as WebSocket;
+        setStatus("open");
+        const token = storedResumeToken(codeRef.current, loadSession);
+        if (token) {
+          autoResumeRef.current = true;
+          send(socket, { type: "resume", token });
+        }
+      },
     });
-    socketRef.current = socket;
-    const stopPing = startPingInterval(socket);
-    socket.addEventListener("open", () => {
-      setStatus("open");
-    });
-    socket.addEventListener("close", () => {
-      setStatus((current) =>
-        current === "replaced" || current === "restarting" ? current : "closed",
-      );
-    });
+    controller.start();
     return () => {
-      stopPing();
-      socket.close();
+      controller.stop();
+      socketRef.current = null;
     };
   }, []);
 
@@ -77,6 +98,7 @@ export function App() {
     setError(null);
     const stored = loadSession(code);
     if (stored) {
+      autoResumeRef.current = false;
       send(current, { type: "resume", token: stored.token });
       return;
     }
@@ -142,9 +164,9 @@ export function App() {
     );
   }
 
-  if (status === "restarting" || status === "closed") {
+  if (status === "closed") {
     return (
-      <Shell title={status === "restarting" ? "Server restarting" : "Disconnected"}>
+      <Shell title="Disconnected">
         <p className="text-sm text-zinc-600">Refresh the page to reconnect.</p>
       </Shell>
     );
@@ -155,6 +177,7 @@ export function App() {
       <Lobby
         snapshot={snapshot}
         error={error}
+        reconnecting={status === "connecting"}
         roundCount={roundCount}
         contentMode={contentMode}
         categoryId={categoryId}
@@ -169,13 +192,22 @@ export function App() {
 
   if (snapshot) {
     return (
-      <Game snapshot={snapshot} error={error} onGuess={onGuess} onSkip={onSkip} />
+      <Game
+        snapshot={snapshot}
+        error={error}
+        reconnecting={status === "connecting"}
+        onGuess={onGuess}
+        onSkip={onSkip}
+      />
     );
   }
 
   return (
     <Shell title="scramble.io">
       <p className="text-sm text-zinc-500">Create a room or join with a code.</p>
+      {status === "connecting" ? (
+        <p className="text-sm text-zinc-500">Connecting…</p>
+      ) : null}
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       <label className="grid gap-1 text-sm">
         <span className="text-zinc-500">Nickname</span>
@@ -226,6 +258,8 @@ function applyMessage(
     setCode: (value: string) => void;
     codeRef: { current: string };
     settingsSeedRef: { current: string | null };
+    haltRef: { current: string | null };
+    autoResumeRef: { current: boolean };
   },
 ): void {
   switch (message.type) {
@@ -233,7 +267,12 @@ function applyMessage(
       handlers.setError(message.message);
       if (message.code === "resume_failed" && handlers.codeRef.current.trim()) {
         clearSession(handlers.codeRef.current);
+        if (handlers.autoResumeRef.current) {
+          handlers.haltRef.current = "resume_failed";
+          handlers.setStatus("closed");
+        }
       }
+      handlers.autoResumeRef.current = false;
       break;
     case "session_granted":
       saveSession({
@@ -243,6 +282,7 @@ function applyMessage(
       });
       handlers.setCode(message.code);
       handlers.setError(null);
+      handlers.autoResumeRef.current = false;
       break;
     case "room_snapshot": {
       handlers.setSnapshot(message);
@@ -263,18 +303,20 @@ function applyMessage(
         }
       }
       handlers.setError(null);
+      handlers.autoResumeRef.current = false;
       break;
     }
     case "session_replaced":
+      handlers.haltRef.current = "replaced";
       handlers.setStatus("replaced");
       break;
     case "server_restarting":
-      handlers.setStatus("restarting");
       break;
     case "room_ended":
       if (handlers.codeRef.current.trim()) {
         clearSession(handlers.codeRef.current);
       }
+      handlers.haltRef.current = "ended";
       handlers.setStatus("ended");
       break;
     default:
@@ -304,6 +346,7 @@ function contentLabel(snapshot: RoomSnapshot): string {
 function Lobby({
   snapshot,
   error,
+  reconnecting,
   roundCount,
   contentMode,
   categoryId,
@@ -315,6 +358,7 @@ function Lobby({
 }: {
   snapshot: RoomSnapshot;
   error: string | null;
+  reconnecting: boolean;
   roundCount: number;
   contentMode: ContentMode;
   categoryId: string;
@@ -338,6 +382,7 @@ function Lobby({
   return (
     <Shell title={`Room ${snapshot.room.code}`}>
       <p className="text-sm text-zinc-500">Waiting in the lobby.</p>
+      {reconnecting ? <p className="text-sm text-zinc-500">Reconnecting…</p> : null}
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       <PlayerList snapshot={snapshot} />
       {you?.isHost && snapshot.room.phase === "lobby" ? (
@@ -423,11 +468,13 @@ function Lobby({
 function Game({
   snapshot,
   error,
+  reconnecting,
   onGuess,
   onSkip,
 }: {
   snapshot: RoomSnapshot;
   error: string | null;
+  reconnecting: boolean;
   onGuess: (text: string) => void;
   onSkip: () => void;
 }) {
@@ -455,6 +502,7 @@ function Game({
   return (
     <Shell title={title}>
       <p className="text-sm text-zinc-500">Room {snapshot.room.code}</p>
+      {reconnecting ? <p className="text-sm text-zinc-500">Reconnecting…</p> : null}
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
       {snapshot.room.phase !== "results" ? (
         <MotionBoard

@@ -1,0 +1,123 @@
+import type { ClientSocket } from "./ws.js";
+
+export const RECONNECT_BASE_MS = 500;
+export const RECONNECT_MAX_MS = 8_000;
+
+export function reconnectDelayMs(
+  attempt: number,
+  random: () => number = Math.random,
+): number {
+  const exp = RECONNECT_BASE_MS * 2 ** Math.max(0, attempt);
+  const cap = Math.min(RECONNECT_MAX_MS, exp);
+  return Math.floor(random() * cap);
+}
+
+export function shouldReconnect(halt: string | null): boolean {
+  return halt === null;
+}
+
+export function storedResumeToken(
+  code: string,
+  load: (code: string) => { token: string } | null,
+): string | null {
+  if (!code.trim()) {
+    return null;
+  }
+  return load(code)?.token ?? null;
+}
+
+export function createSocketController(options: {
+  connect: () => ClientSocket;
+  startPingInterval: (socket: ClientSocket) => () => void;
+  reconnectDelayMs?: (attempt: number) => number;
+  shouldReconnect: () => boolean;
+  onOpen: (socket: ClientSocket) => void;
+  onConnecting?: () => void;
+}): { start: () => void; stop: () => void } {
+  const delayMs = options.reconnectDelayMs ?? reconnectDelayMs;
+  let stopped = false;
+  let attempt = 0;
+  let socket: ClientSocket | null = null;
+  let stopPing: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearTimer(): void {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }
+
+  function detach(): void {
+    if (stopPing) {
+      stopPing();
+      stopPing = null;
+    }
+    if (socket) {
+      socket.removeEventListener("open", handleOpen);
+      socket.removeEventListener("close", handleClose);
+      socket.removeEventListener("error", handleClose);
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        socket.close();
+      }
+      socket = null;
+    }
+  }
+
+  function handleOpen(): void {
+    if (stopped || !socket) {
+      return;
+    }
+    attempt = 0;
+    options.onOpen(socket);
+  }
+
+  function handleClose(): void {
+    if (stopped) {
+      return;
+    }
+    if (stopPing) {
+      stopPing();
+      stopPing = null;
+    }
+    socket?.removeEventListener("open", handleOpen);
+    socket?.removeEventListener("close", handleClose);
+    socket?.removeEventListener("error", handleClose);
+    socket = null;
+    if (!options.shouldReconnect()) {
+      return;
+    }
+    options.onConnecting?.();
+    const delay = delayMs(attempt);
+    attempt += 1;
+    timer = setTimeout(open, delay);
+  }
+
+  function open(): void {
+    if (stopped) {
+      return;
+    }
+    clearTimer();
+    detach();
+    const next = options.connect();
+    socket = next;
+    stopPing = options.startPingInterval(next);
+    next.addEventListener("open", handleOpen);
+    next.addEventListener("close", handleClose);
+    next.addEventListener("error", handleClose);
+  }
+
+  return {
+    start() {
+      if (stopped) {
+        return;
+      }
+      open();
+    },
+    stop() {
+      stopped = true;
+      clearTimer();
+      detach();
+    },
+  };
+}
