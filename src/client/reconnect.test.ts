@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ServerMessage } from "../shared/protocol.js";
 import {
   RECONNECT_BASE_MS,
   RECONNECT_MAX_MS,
@@ -7,6 +8,7 @@ import {
   reconnectDelayMs,
   shouldReconnect,
   storedResumeToken,
+  terminalStopReason,
 } from "./reconnect.js";
 import { startPingInterval } from "./ws.js";
 
@@ -171,4 +173,137 @@ test("stop cancels a pending reconnect", (t) => {
   controller.stop();
   t.mock.timers.tick(5_000);
   assert.equal(sockets.length, 1);
+});
+
+test("terminalStopReason stops only automatic resume_failed, room_ended, and session_replaced", () => {
+  const resumeFailed: ServerMessage = {
+    type: "error",
+    code: "resume_failed",
+    message: "Session expired",
+  };
+  assert.equal(terminalStopReason({ type: "session_replaced" }, false), "replaced");
+  assert.equal(terminalStopReason({ type: "room_ended" }, false), "ended");
+  assert.equal(terminalStopReason(resumeFailed, true), "resume_failed");
+  assert.equal(terminalStopReason(resumeFailed, false), null);
+  assert.equal(terminalStopReason({ type: "server_restarting" }, true), null);
+  assert.equal(
+    terminalStopReason({ type: "error", code: "room_not_found", message: "gone" }, true),
+    null,
+  );
+});
+
+const terminalMessages: { message: ServerMessage; halt: string }[] = [
+  { message: { type: "session_replaced" }, halt: "replaced" },
+  { message: { type: "room_ended" }, halt: "ended" },
+  {
+    message: { type: "error", code: "resume_failed", message: "Session expired" },
+    halt: "resume_failed",
+  },
+];
+
+function pingCount(socket: FakeSocket): number {
+  return socket.sent.filter((entry) => entry === JSON.stringify({ type: "ping" })).length;
+}
+
+test("terminal messages stop the controller, close the socket, stop pings, and prevent reconnects", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  for (const { message, halt: expectedHalt } of terminalMessages) {
+    const halt = { current: null as string | null };
+    const sockets: FakeSocket[] = [];
+    const controller = createSocketController({
+      connect: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      startPingInterval,
+      reconnectDelayMs: () => 500,
+      shouldReconnect: () => shouldReconnect(halt.current),
+      onOpen: () => {},
+    });
+    controller.start();
+    sockets[0]!.open();
+    assert.equal(pingCount(sockets[0]!), 1);
+
+    const reason = terminalStopReason(message, true);
+    assert.equal(reason, expectedHalt);
+    halt.current = reason;
+    controller.stop();
+
+    assert.equal(sockets[0]!.closed, 1);
+    assert.equal(sockets[0]!.readyState, WebSocket.CLOSED);
+    t.mock.timers.tick(30_000);
+    assert.equal(pingCount(sockets[0]!), 1, `${message.type} should stop pings`);
+    t.mock.timers.tick(5_000);
+    assert.equal(sockets.length, 1, `${message.type} should not reconnect`);
+    sockets[0]!.close();
+    controller.start();
+    t.mock.timers.tick(5_000);
+    assert.equal(sockets.length, 1, `${message.type} should stay stopped after later close`);
+  }
+});
+
+test("a Join-form resume_failed does not stop the controller", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const halt = { current: null as string | null };
+  const sockets: FakeSocket[] = [];
+  const controller = createSocketController({
+    connect: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    },
+    startPingInterval,
+    reconnectDelayMs: () => 500,
+    shouldReconnect: () => shouldReconnect(halt.current),
+    onOpen: () => {},
+  });
+  controller.start();
+  sockets[0]!.open();
+  const reason = terminalStopReason(
+    { type: "error", code: "resume_failed", message: "Session expired" },
+    false,
+  );
+  assert.equal(reason, null);
+  if (reason) {
+    halt.current = reason;
+    controller.stop();
+  }
+  assert.equal(sockets[0]!.closed, 0);
+  assert.equal(sockets[0]!.readyState, WebSocket.OPEN);
+  t.mock.timers.tick(30_000);
+  assert.equal(pingCount(sockets[0]!), 2);
+  sockets[0]!.close();
+  t.mock.timers.tick(500);
+  assert.equal(sockets.length, 2);
+  controller.stop();
+});
+
+test("server_restarting stays eligible for automatic reconnect", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const halt = { current: null as string | null };
+  const sockets: FakeSocket[] = [];
+  const controller = createSocketController({
+    connect: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    },
+    startPingInterval,
+    reconnectDelayMs: () => 500,
+    shouldReconnect: () => shouldReconnect(halt.current),
+    onOpen: () => {},
+  });
+  controller.start();
+  sockets[0]!.open();
+  const reason = terminalStopReason({ type: "server_restarting" }, true);
+  assert.equal(reason, null);
+  if (reason) {
+    halt.current = reason;
+    controller.stop();
+  }
+  sockets[0]!.close();
+  t.mock.timers.tick(500);
+  assert.equal(sockets.length, 2);
+  controller.stop();
 });

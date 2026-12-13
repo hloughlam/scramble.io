@@ -1,3 +1,4 @@
+import type { ServerMessage } from "../shared/protocol.js";
 import type { ClientSocket } from "./ws.js";
 
 export const RECONNECT_BASE_MS = 500;
@@ -14,6 +15,22 @@ export function reconnectDelayMs(
 
 export function shouldReconnect(halt: string | null): boolean {
   return halt === null;
+}
+
+export function terminalStopReason(
+  message: ServerMessage,
+  autoResume: boolean,
+): "replaced" | "ended" | "resume_failed" | null {
+  if (message.type === "session_replaced") {
+    return "replaced";
+  }
+  if (message.type === "room_ended") {
+    return "ended";
+  }
+  if (message.type === "error" && message.code === "resume_failed" && autoResume) {
+    return "resume_failed";
+  }
+  return null;
 }
 
 export function storedResumeToken(

@@ -15,6 +15,7 @@ import {
   createSocketController,
   shouldReconnect,
   storedResumeToken,
+  terminalStopReason,
 } from "./reconnect.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send, startPingInterval } from "./ws.js";
@@ -35,6 +36,7 @@ export function App() {
   const settingsSeedRef = useRef<string | null>(null);
   const haltRef = useRef<string | null>(null);
   const autoResumeRef = useRef(false);
+  const stopControllerRef = useRef(() => {});
   codeRef.current = code;
 
   useEffect(() => {
@@ -53,6 +55,7 @@ export function App() {
             settingsSeedRef,
             haltRef,
             autoResumeRef,
+            stopController: () => stopControllerRef.current(),
           });
         }),
       startPingInterval,
@@ -74,6 +77,7 @@ export function App() {
         }
       },
     });
+    stopControllerRef.current = () => controller.stop();
     controller.start();
     return () => {
       controller.stop();
@@ -260,16 +264,19 @@ function applyMessage(
     settingsSeedRef: { current: string | null };
     haltRef: { current: string | null };
     autoResumeRef: { current: boolean };
+    stopController: () => void;
   },
 ): void {
+  const stopReason = terminalStopReason(message, handlers.autoResumeRef.current);
   switch (message.type) {
     case "error":
       handlers.setError(message.message);
       if (message.code === "resume_failed" && handlers.codeRef.current.trim()) {
         clearSession(handlers.codeRef.current);
-        if (handlers.autoResumeRef.current) {
+        if (stopReason === "resume_failed") {
           handlers.haltRef.current = "resume_failed";
           handlers.setStatus("closed");
+          handlers.stopController();
         }
       }
       handlers.autoResumeRef.current = false;
@@ -309,6 +316,7 @@ function applyMessage(
     case "session_replaced":
       handlers.haltRef.current = "replaced";
       handlers.setStatus("replaced");
+      handlers.stopController();
       break;
     case "server_restarting":
       break;
@@ -318,6 +326,7 @@ function applyMessage(
       }
       handlers.haltRef.current = "ended";
       handlers.setStatus("ended");
+      handlers.stopController();
       break;
     default:
       break;
