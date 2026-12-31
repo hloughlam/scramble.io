@@ -3,6 +3,7 @@ import type { ClientSocket } from "./ws.js";
 
 export const RECONNECT_BASE_MS = 500;
 export const RECONNECT_MAX_MS = 8_000;
+export const CONNECT_TIMEOUT_MS = 10_000;
 
 export function reconnectDelayMs(
   attempt: number,
@@ -43,14 +44,24 @@ export function storedResumeToken(
   return load(code)?.token ?? null;
 }
 
+export function autoResumeToken(
+  activeRoomCode: string | null,
+  load: (code: string) => { token: string } | null,
+): string | null {
+  if (!activeRoomCode) {
+    return null;
+  }
+  return storedResumeToken(activeRoomCode, load);
+}
+
 export function createSocketController(options: {
   connect: () => ClientSocket;
-  startPingInterval: (socket: ClientSocket) => () => void;
+  startPingInterval: (socket: ClientSocket, onTimeout?: () => void) => () => void;
   reconnectDelayMs?: (attempt: number) => number;
   shouldReconnect: () => boolean;
   onOpen: (socket: ClientSocket) => void;
   onConnecting?: () => void;
-}): { start: () => void; stop: () => void } {
+}): { start: () => void; stop: () => void; restart: () => void } {
   const delayMs = options.reconnectDelayMs ?? reconnectDelayMs;
   let stopped = false;
   let attempt = 0;
@@ -85,6 +96,7 @@ export function createSocketController(options: {
     if (stopped || !socket) {
       return;
     }
+    clearTimer();
     attempt = 0;
     options.onOpen(socket);
   }
@@ -93,6 +105,7 @@ export function createSocketController(options: {
     if (stopped) {
       return;
     }
+    clearTimer();
     if (stopPing) {
       stopPing();
       stopPing = null;
@@ -101,10 +114,33 @@ export function createSocketController(options: {
     socket?.removeEventListener("close", handleClose);
     socket?.removeEventListener("error", handleClose);
     socket = null;
+    scheduleReconnect();
+  }
+
+  function handleStale(): void {
+    if (stopped) {
+      return;
+    }
+    scheduleReconnect(true);
+  }
+
+  function handleConnectTimeout(): void {
+    if (stopped) {
+      return;
+    }
+    detach();
+    scheduleReconnect();
+  }
+
+  function scheduleReconnect(immediate = false): void {
     if (!options.shouldReconnect()) {
       return;
     }
     options.onConnecting?.();
+    if (immediate) {
+      open();
+      return;
+    }
     const delay = delayMs(attempt);
     attempt += 1;
     timer = setTimeout(open, delay);
@@ -118,10 +154,14 @@ export function createSocketController(options: {
     detach();
     const next = options.connect();
     socket = next;
-    stopPing = options.startPingInterval(next);
+    stopPing = options.startPingInterval(next, handleStale);
     next.addEventListener("open", handleOpen);
     next.addEventListener("close", handleClose);
     next.addEventListener("error", handleClose);
+    timer = setTimeout(() => {
+      timer = null;
+      handleConnectTimeout();
+    }, CONNECT_TIMEOUT_MS);
   }
 
   return {
@@ -135,6 +175,12 @@ export function createSocketController(options: {
       stopped = true;
       clearTimer();
       detach();
+    },
+    restart() {
+      stopped = false;
+      attempt = 0;
+      clearTimer();
+      open();
     },
   };
 }

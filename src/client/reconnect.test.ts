@@ -4,6 +4,7 @@ import type { ServerMessage } from "../shared/protocol.js";
 import {
   RECONNECT_BASE_MS,
   RECONNECT_MAX_MS,
+  autoResumeToken,
   createSocketController,
   reconnectDelayMs,
   shouldReconnect,
@@ -56,6 +57,13 @@ test("storedResumeToken is absent without a code or session", () => {
   assert.equal(storedResumeToken("ABCD", () => ({ token: "t" })), "t");
 });
 
+test("autoResumeToken requires an active room, not a typed code", () => {
+  const load = (code: string) => (code === "ABCD" ? { token: "t" } : null);
+  assert.equal(autoResumeToken(null, load), null);
+  assert.equal(autoResumeToken("", load), null);
+  assert.equal(autoResumeToken("ABCD", load), "t");
+});
+
 test("a closed socket reconnects after backoff and stops the old ping", (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const sockets: FakeSocket[] = [];
@@ -84,6 +92,7 @@ test("a closed socket reconnects after backoff and stops the old ping", (t) => {
   t.mock.timers.tick(1);
   assert.equal(sockets.length, 2);
   sockets[1]!.open();
+  replyPong(sockets[1]!);
   assert.equal(opened.length, 2);
   t.mock.timers.tick(30_000);
   assert.equal(
@@ -205,6 +214,12 @@ function pingCount(socket: FakeSocket): number {
   return socket.sent.filter((entry) => entry === JSON.stringify({ type: "ping" })).length;
 }
 
+function replyPong(socket: FakeSocket, serverNow = 1): void {
+  socket.dispatchEvent(
+    new MessageEvent("message", { data: JSON.stringify({ type: "pong", serverNow }) }),
+  );
+}
+
 test("terminal messages stop the controller, close the socket, stop pings, and prevent reconnects", (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   for (const { message, halt: expectedHalt } of terminalMessages) {
@@ -260,6 +275,7 @@ test("a Join-form resume_failed does not stop the controller", (t) => {
   });
   controller.start();
   sockets[0]!.open();
+  replyPong(sockets[0]!);
   const reason = terminalStopReason(
     { type: "error", code: "resume_failed", message: "Session expired" },
     false,
