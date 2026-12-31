@@ -171,7 +171,11 @@ export function createSocketHub() {
       rooms = nextRooms;
     },
     attach(server: Server) {
-      const wss = new WebSocketServer({ server, path: "/ws" });
+      const wss = new WebSocketServer({
+        server,
+        path: "/ws",
+        maxPayload: 4096,
+      });
       wss.on("connection", (socket) => {
         if (!accepting) {
           socket.close();
@@ -179,6 +183,14 @@ export function createSocketHub() {
         }
         allSockets.add(socket);
         send(socket, { type: "connected" });
+
+        socket.on("error", (error: Error) => {
+          const code =
+            "code" in error && typeof error.code === "string"
+              ? error.code
+              : "unknown";
+          console.error(`ws error ${code}`);
+        });
 
         socket.on("message", (data) => {
           handleMessage(socket, String(data));

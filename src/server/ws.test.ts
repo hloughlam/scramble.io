@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
+import { randomBytes } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import net, { type AddressInfo, type Socket as TcpSocket } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
 import { IDLE_ROOM_MS } from "../shared/constants.js";
 import { parseServerMessage, type ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
 import { createRuntime, listen } from "./runtime.js";
+
+const MAX_WS_PAYLOAD_BYTES = 4096;
 
 async function waitFor(
   inbox: ServerMessage[],
@@ -353,3 +356,408 @@ test("start_game applies unsaved lobby settings", async () => {
     server.close();
   }
 });
+
+test("an unmasked frame kills only that socket; others keep playing", async () => {
+  const runtime = createRuntime(undefined, () => ({
+    id: "dont-panic",
+    answerDisplay: "Don't Panic",
+  }));
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const stray = captureProcessErrors();
+  const logs = captureErrorLogs();
+
+  try {
+    const { ada, blair } = await twoPlayersPlaying(port);
+    const attacker = await rawUpgrade(port);
+    attacker.write(Buffer.from([0x81, 0x01, 0x41]));
+    await waitClosed(attacker);
+
+    assert.equal(stray.errors.length, 0, stray.errors[0]?.stack ?? "process error");
+    assert.match(logs.lines.join("\n"), /WS_ERR_EXPECTED_MASK/);
+    assert.equal(
+      logs.lines.some((line) => /0x81|session|token/i.test(line)),
+      false,
+    );
+    await assertHealthAndGuess(port, ada, blair);
+  } finally {
+    stray.restore();
+    logs.restore();
+    runtime.closeAll();
+    server.close();
+  }
+});
+
+test("an oversized message closes only the sender; others keep playing", async () => {
+  const runtime = createRuntime(undefined, () => ({
+    id: "dont-panic",
+    answerDisplay: "Don't Panic",
+  }));
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const stray = captureProcessErrors();
+  const logs = captureErrorLogs();
+
+  try {
+    const { ada, blair } = await twoPlayersPlaying(port);
+    const attacker = connect(port);
+    attacker.socket.on("error", () => {});
+    await once(attacker.socket, "open");
+    attacker.socket.send("x".repeat(MAX_WS_PAYLOAD_BYTES + 1));
+    await waitClosed(attacker.socket);
+
+    assert.equal(stray.errors.length, 0, stray.errors[0]?.stack ?? "process error");
+    assert.match(logs.lines.join("\n"), /WS_ERR_UNSUPPORTED_MESSAGE_LENGTH/);
+    assert.equal(
+      logs.lines.some((line) => line.includes("x".repeat(32))),
+      false,
+    );
+    await assertHealthAndGuess(port, ada, blair);
+  } finally {
+    stray.restore();
+    logs.restore();
+    runtime.closeAll();
+    server.close();
+  }
+});
+
+test("a player's malformed frame disconnects them and they can resume within 45s", async () => {
+  const runtime = createRuntime(undefined, () => ({
+    id: "dont-panic",
+    answerDisplay: "Don't Panic",
+  }));
+  const server = listen(runtime, 0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  const stray = captureProcessErrors();
+  const logs = captureErrorLogs();
+
+  try {
+    const ada = await openRawWs(port);
+    await waitFor(ada.inbox, "connected");
+    ada.sendJson({ type: "create_room", nickname: "Ada" });
+    const granted = await waitFor(ada.inbox, "session_granted");
+    assert.equal(granted.type, "session_granted");
+    if (granted.type !== "session_granted") {
+      throw new Error("expected session_granted");
+    }
+    await waitFor(ada.inbox, "room_snapshot");
+
+    const blair = connect(port);
+    await once(blair.socket, "open");
+    blair.socket.send(
+      JSON.stringify({ type: "join_room", code: granted.code, nickname: "Blair" }),
+    );
+    await waitFor(blair.inbox, "session_granted");
+    await waitFor(blair.inbox, "room_snapshot");
+
+    const beforeStart = ada.inbox.length;
+    ada.sendJson({ type: "start_game" });
+    const playing = await waitFor(ada.inbox, "room_snapshot", beforeStart);
+    assert.equal(playing.type, "room_snapshot");
+    if (playing.type === "room_snapshot") {
+      assert.equal(playing.room.phase, "playing");
+    }
+    await waitFor(blair.inbox, "room_snapshot");
+
+    const blairBeforeDrop = blair.inbox.length;
+    ada.sendRaw(Buffer.from([0x81, 0x01, 0x41]));
+    await waitClosed(ada.socket);
+
+    assert.equal(stray.errors.length, 0, stray.errors[0]?.stack ?? "process error");
+    assert.match(logs.lines.join("\n"), /WS_ERR_EXPECTED_MASK/);
+    assert.equal(
+      logs.lines.some((line) => line.includes(granted.token)),
+      false,
+    );
+
+    const dropped = await waitFor(blair.inbox, "room_snapshot", blairBeforeDrop);
+    assert.equal(dropped.type, "room_snapshot");
+    if (dropped.type === "room_snapshot") {
+      const adaView = dropped.room.players.find(
+        (player) => player.playerId === granted.playerId,
+      );
+      assert.equal(adaView?.connected, false);
+    }
+
+    const resumed = connect(port);
+    await once(resumed.socket, "open");
+    const blairBeforeResume = blair.inbox.length;
+    resumed.socket.send(JSON.stringify({ type: "resume", token: granted.token }));
+    const adaBack = await waitFor(resumed.inbox, "room_snapshot");
+    assert.equal(adaBack.type, "room_snapshot");
+    if (adaBack.type === "room_snapshot") {
+      assert.equal(adaBack.you.playerId, granted.playerId);
+      const adaView = adaBack.room.players.find(
+        (player) => player.playerId === granted.playerId,
+      );
+      assert.equal(adaView?.connected, true);
+    }
+    const blairSawResume = await waitFor(blair.inbox, "room_snapshot", blairBeforeResume);
+    assert.equal(blairSawResume.type, "room_snapshot");
+    if (blairSawResume.type === "room_snapshot") {
+      const adaView = blairSawResume.room.players.find(
+        (player) => player.playerId === granted.playerId,
+      );
+      assert.equal(adaView?.connected, true);
+    }
+  } finally {
+    stray.restore();
+    logs.restore();
+    runtime.closeAll();
+    server.close();
+  }
+});
+
+type PlayingPair = {
+  ada: ReturnType<typeof connect>;
+  blair: ReturnType<typeof connect>;
+};
+
+async function twoPlayersPlaying(port: number): Promise<PlayingPair> {
+  const ada = connect(port);
+  await once(ada.socket, "open");
+  await waitFor(ada.inbox, "connected");
+  ada.socket.send(JSON.stringify({ type: "create_room", nickname: "Ada" }));
+  const granted = await waitFor(ada.inbox, "session_granted");
+  assert.equal(granted.type, "session_granted");
+  if (granted.type !== "session_granted") {
+    throw new Error("expected session_granted");
+  }
+  await waitFor(ada.inbox, "room_snapshot");
+
+  const blair = connect(port);
+  await once(blair.socket, "open");
+  blair.socket.send(
+    JSON.stringify({ type: "join_room", code: granted.code, nickname: "Blair" }),
+  );
+  await waitFor(blair.inbox, "session_granted");
+  await waitFor(blair.inbox, "room_snapshot");
+
+  const beforeStart = ada.inbox.length;
+  ada.socket.send(JSON.stringify({ type: "start_game" }));
+  const playing = await waitFor(ada.inbox, "room_snapshot", beforeStart);
+  assert.equal(playing.type, "room_snapshot");
+  if (playing.type === "room_snapshot") {
+    assert.equal(playing.room.phase, "playing");
+  }
+  await waitFor(blair.inbox, "room_snapshot");
+  return { ada, blair };
+}
+
+async function assertHealthAndGuess(
+  port: number,
+  ada: ReturnType<typeof connect>,
+  blair: ReturnType<typeof connect>,
+): Promise<void> {
+  const response = await fetch(`http://127.0.0.1:${port}/health`);
+  assert.equal(response.status, 200);
+
+  const adaBefore = ada.inbox.length;
+  const blairBefore = blair.inbox.length;
+  ada.socket.send(JSON.stringify({ type: "submit_guess", text: "Don't Panic" }));
+  const adaAfter = await waitFor(ada.inbox, "room_snapshot", adaBefore);
+  const blairAfter = await waitFor(blair.inbox, "room_snapshot", blairBefore);
+  assert.equal(adaAfter.type, "room_snapshot");
+  assert.equal(blairAfter.type, "room_snapshot");
+}
+
+function captureProcessErrors(): { errors: Error[]; restore: () => void } {
+  const errors: Error[] = [];
+  const onUncaught = (error: Error) => {
+    errors.push(error);
+  };
+  const onRejection = (reason: unknown) => {
+    errors.push(reason instanceof Error ? reason : new Error(String(reason)));
+  };
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onRejection);
+  return {
+    errors,
+    restore() {
+      process.off("uncaughtException", onUncaught);
+      process.off("unhandledRejection", onRejection);
+    },
+  };
+}
+
+function captureErrorLogs(): { lines: string[]; restore: () => void } {
+  const lines: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  return {
+    lines,
+    restore() {
+      console.error = original;
+    },
+  };
+}
+
+async function waitClosed(socket: EventEmitter): Promise<void> {
+  await Promise.race([
+    once(socket, "close"),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("socket did not close")), 2000);
+    }),
+  ]);
+}
+
+async function rawUpgrade(port: number): Promise<TcpSocket> {
+  const socket = net.connect({ host: "127.0.0.1", port });
+  socket.on("error", () => {});
+  await once(socket, "connect");
+  const key = randomBytes(16).toString("base64");
+  socket.write(
+    `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+  );
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("upgrade timeout")), 2000);
+    let buf = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      const idx = buf.indexOf("\r\n\r\n");
+      if (idx === -1) {
+        return;
+      }
+      clearTimeout(timer);
+      socket.off("data", onData);
+      const header = buf.subarray(0, idx).toString("utf8");
+      if (!header.includes(" 101 ")) {
+        reject(new Error(`upgrade failed: ${header.split("\r\n")[0]}`));
+        return;
+      }
+      resolve();
+    };
+    socket.on("data", onData);
+  });
+  return socket;
+}
+
+type RawWs = {
+  socket: TcpSocket;
+  inbox: ServerMessage[];
+  sendJson: (message: unknown) => void;
+  sendRaw: (bytes: Buffer) => void;
+};
+
+async function openRawWs(port: number): Promise<RawWs> {
+  const socket = net.connect({ host: "127.0.0.1", port });
+  socket.on("error", () => {});
+  await once(socket, "connect");
+  const key = randomBytes(16).toString("base64");
+  socket.write(
+    `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+  );
+
+  let upgraded = false;
+  let headerBuf = Buffer.alloc(0);
+  const inbox: ServerMessage[] = [];
+  let frameBuf = Buffer.alloc(0);
+
+  function pushFrames(chunk: Buffer): void {
+    frameBuf = Buffer.concat([frameBuf, chunk]);
+    while (frameBuf.length >= 2) {
+      const opcode = frameBuf[0]! & 0x0f;
+      const masked = (frameBuf[1]! & 0x80) !== 0;
+      let length = frameBuf[1]! & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (frameBuf.length < 4) {
+          return;
+        }
+        length = frameBuf.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (frameBuf.length < 10) {
+          return;
+        }
+        length = Number(frameBuf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLength = masked ? 4 : 0;
+      if (frameBuf.length < offset + maskLength + length) {
+        return;
+      }
+      let payload = frameBuf.subarray(offset + maskLength, offset + maskLength + length);
+      if (masked) {
+        const mask = frameBuf.subarray(offset, offset + 4);
+        payload = Buffer.from(payload);
+        for (let i = 0; i < payload.length; i++) {
+          payload[i]! ^= mask[i % 4]!;
+        }
+      }
+      frameBuf = frameBuf.subarray(offset + maskLength + length);
+      if (opcode === 1) {
+        const message = parseServerMessage(payload.toString("utf8"));
+        if (message) {
+          inbox.push(message);
+        }
+      }
+    }
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("upgrade timeout")), 2000);
+    const onData = (chunk: Buffer) => {
+      if (upgraded) {
+        pushFrames(chunk);
+        return;
+      }
+      headerBuf = Buffer.concat([headerBuf, chunk]);
+      const idx = headerBuf.indexOf("\r\n\r\n");
+      if (idx === -1) {
+        return;
+      }
+      clearTimeout(timer);
+      const header = headerBuf.subarray(0, idx).toString("utf8");
+      if (!header.includes(" 101 ")) {
+        socket.off("data", onData);
+        reject(new Error(`upgrade failed: ${header.split("\r\n")[0]}`));
+        return;
+      }
+      upgraded = true;
+      pushFrames(headerBuf.subarray(idx + 4));
+      resolve();
+    };
+    socket.on("data", onData);
+  });
+
+  return {
+    socket,
+    inbox,
+    sendJson(message: unknown) {
+      socket.write(encodeMaskedText(JSON.stringify(message)));
+    },
+    sendRaw(bytes: Buffer) {
+      socket.write(bytes);
+    },
+  };
+}
+
+function encodeMaskedText(text: string): Buffer {
+  const payload = Buffer.from(text, "utf8");
+  const mask = randomBytes(4);
+  const masked = Buffer.alloc(payload.length);
+  for (let i = 0; i < payload.length; i++) {
+    masked[i] = payload[i]! ^ mask[i % 4]!;
+  }
+  let header: Buffer;
+  if (payload.length < 126) {
+    header = Buffer.from([0x81, 0x80 | payload.length]);
+  } else if (payload.length < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 0x80 | 126;
+    header.writeUInt16BE(payload.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = 0x80 | 127;
+    header.writeBigUInt64BE(BigInt(payload.length), 2);
+  }
+  return Buffer.concat([header, mask, masked]);
+}
