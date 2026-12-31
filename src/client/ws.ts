@@ -8,7 +8,7 @@ export const PING_INTERVAL_MS = 30_000;
 
 export type ClientSocket = Pick<
   WebSocket,
-  "readyState" | "send" | "addEventListener" | "removeEventListener"
+  "readyState" | "send" | "close" | "addEventListener" | "removeEventListener"
 >;
 
 export function websocketUrl(): string {
