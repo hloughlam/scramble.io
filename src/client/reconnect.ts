@@ -55,7 +55,7 @@ export function autoResumeToken(
 
 export function createSocketController(options: {
   connect: () => ClientSocket;
-  startPingInterval: (socket: ClientSocket) => () => void;
+  startPingInterval: (socket: ClientSocket, onTimeout?: () => void) => () => void;
   reconnectDelayMs?: (attempt: number) => number;
   shouldReconnect: () => boolean;
   onOpen: (socket: ClientSocket) => void;
@@ -111,10 +111,25 @@ export function createSocketController(options: {
     socket?.removeEventListener("close", handleClose);
     socket?.removeEventListener("error", handleClose);
     socket = null;
+    scheduleReconnect();
+  }
+
+  function handleStale(): void {
+    if (stopped) {
+      return;
+    }
+    scheduleReconnect(true);
+  }
+
+  function scheduleReconnect(immediate = false): void {
     if (!options.shouldReconnect()) {
       return;
     }
     options.onConnecting?.();
+    if (immediate) {
+      open();
+      return;
+    }
     const delay = delayMs(attempt);
     attempt += 1;
     timer = setTimeout(open, delay);
@@ -128,7 +143,7 @@ export function createSocketController(options: {
     detach();
     const next = options.connect();
     socket = next;
-    stopPing = options.startPingInterval(next);
+    stopPing = options.startPingInterval(next, handleStale);
     next.addEventListener("open", handleOpen);
     next.addEventListener("close", handleClose);
     next.addEventListener("error", handleClose);

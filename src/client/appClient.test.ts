@@ -241,3 +241,40 @@ test("auto-resume only happens when this tab was already in a room", (t) => {
   assert.deepEqual(resumes, [{ type: "resume", token: "saved" }]);
   client.stop();
 });
+
+test("a missing pong within 10s reconnects immediately and ignores the old socket", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { client, sockets, state } = setupApp();
+  enterRoom(client, sockets);
+  assert.equal(sentTypes(sockets[0]!).includes("ping"), true);
+
+  t.mock.timers.tick(9_999);
+  assert.equal(sockets.length, 1);
+  assert.equal(state.status, "open");
+
+  t.mock.timers.tick(1);
+  assert.equal(state.status, "connecting");
+  assert.equal(sockets.length, 2);
+  assert.ok(sockets[0]!.closed >= 1);
+  const pingAfterTimeout = sentTypes(sockets[0]!).filter((type) => type === "ping").length;
+
+  sockets[0]!.receive({ type: "pong", serverNow: 2 });
+  sockets[0]!.receive(snapshot("LATE"));
+  sockets[0]!.close();
+  t.mock.timers.tick(5_000);
+  assert.equal(state.snapshot?.room.code, "ABCD");
+  assert.equal(sockets.length, 2);
+  assert.equal(
+    sentTypes(sockets[0]!).filter((type) => type === "ping").length,
+    pingAfterTimeout,
+  );
+
+  sockets[1]!.open();
+  assert.equal(state.status, "open");
+  sockets[1]!.receive({ type: "pong", serverNow: 3 });
+  t.mock.timers.tick(30_000);
+  sockets[1]!.receive({ type: "pong", serverNow: 4 });
+  t.mock.timers.tick(10_000);
+  assert.equal(sockets.length, 2);
+  client.stop();
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PING_INTERVAL_MS, startPingInterval } from "./ws.js";
+import { PING_INTERVAL_MS, PONG_TIMEOUT_MS, startPingInterval } from "./ws.js";
 
 class FakeSocket extends EventTarget {
   readyState: typeof WebSocket.CONNECTING | typeof WebSocket.OPEN | typeof WebSocket.CLOSED =
@@ -74,6 +74,40 @@ test("the ping interval stops after a socket error", (t) => {
   socket.fail();
   t.mock.timers.tick(PING_INTERVAL_MS * 2);
   assert.equal(pingCount(socket), 1);
+});
+
+test("a missing pong within 10s reports the socket stale", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const socket = new FakeSocket();
+  let timedOut = 0;
+  startPingInterval(socket, () => {
+    timedOut += 1;
+  });
+  socket.open();
+  t.mock.timers.tick(PONG_TIMEOUT_MS - 1);
+  assert.equal(timedOut, 0);
+  t.mock.timers.tick(1);
+  assert.equal(timedOut, 1);
+  t.mock.timers.tick(PONG_TIMEOUT_MS);
+  assert.equal(timedOut, 1);
+  assert.equal(pingCount(socket), 1);
+});
+
+test("a pong within 10s keeps the ping interval alive", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const socket = new FakeSocket();
+  let timedOut = 0;
+  startPingInterval(socket, () => {
+    timedOut += 1;
+  });
+  socket.open();
+  socket.dispatchEvent(
+    new MessageEvent("message", { data: JSON.stringify({ type: "pong", serverNow: 1 }) }),
+  );
+  t.mock.timers.tick(PONG_TIMEOUT_MS);
+  assert.equal(timedOut, 0);
+  t.mock.timers.tick(PING_INTERVAL_MS - PONG_TIMEOUT_MS);
+  assert.equal(pingCount(socket), 2);
 });
 
 test("replacing a socket does not leave the old interval running", (t) => {
