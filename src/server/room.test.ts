@@ -6,8 +6,8 @@ import {
   MOTION_MS,
   REVEAL_MS,
 } from "../shared/constants.js";
-import { letterTiles } from "../shared/swaps.js";
-import type { ServerMessage } from "../shared/protocol.js";
+import { applySwaps, identityOccupant, letterTiles, swapPeriodMs } from "../shared/swaps.js";
+import type { RoomView, ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
 import { parseCatalog, samplePrompt, type Catalog } from "./content.js";
 import { createHostPlayer, Room } from "./room.js";
@@ -26,10 +26,51 @@ const TEST_CATALOG = parseCatalog(
   ],
 );
 
+function pairwiseScramble(letters: string[]): string[] {
+  const next = [...letters];
+  for (let i = 0; i + 1 < next.length; i += 2) {
+    const left = next[i]!;
+    next[i] = next[i + 1]!;
+    next[i + 1] = left;
+  }
+  return next;
+}
+
+function originalLettersFromPlaying(room: RoomView): string[] | null {
+  const letters = room.letters;
+  if (!letters) {
+    return null;
+  }
+  if (room.homes) {
+    const original = letters.map(() => "");
+    for (let tile = 0; tile < letters.length; tile += 1) {
+      const home = room.homes[tile];
+      if (home === undefined) {
+        return null;
+      }
+      original[home] = letters[tile]!;
+    }
+    return original;
+  }
+  const started = [...(room.startedSwaps ?? [])].sort((a, b) => a.index - b.index);
+  if (room.swapCount === 0) {
+    return [...letters];
+  }
+  if (room.swapCount != null && started.length >= room.swapCount) {
+    const occupant = applySwaps(
+      identityOccupant(letters.length),
+      started.map((swap) => ({ a: swap.a, b: swap.b })),
+    );
+    return occupant.map((tileId) => letters[tileId]!);
+  }
+  return null;
+}
+
 function setup(
   nickname = "Ada",
   answers = ["Don't Panic", "Hello World", "Piece of Cake"],
   catalog: Catalog = TEST_CATALOG,
+  shuffleLetters: (letters: string[]) => string[] = (letters) => letters,
 ) {
   const clock = createFakeClock(10_000);
   const messages: { playerId: string; message: ServerMessage }[] = [];
@@ -60,7 +101,7 @@ function setup(
       promptIndex += 1;
       return { id, answerDisplay };
     },
-    shuffleLetters: (letters) => letters,
+    shuffleLetters,
   });
   return {
     clock,
@@ -386,6 +427,69 @@ test("spectators cannot become host", () => {
   assert.notEqual(room.getHostPlayerId(), "s1");
 });
 
+test("playing payload at round start cannot reconstruct the answer", () => {
+  const { room, host, join, messages } = setup(
+    "Ada",
+    ["Don't Panic", "Hello World", "Piece of Cake"],
+    TEST_CATALOG,
+    pairwiseScramble,
+  );
+  join("p2", "Blair");
+  messages.length = 0;
+  assert.equal(room.startGame(host.id).ok, true);
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "playing");
+  const received = messages
+    .filter((entry) => entry.playerId === host.id)
+    .map((entry) => entry.message);
+  assert.ok(received.length > 0);
+  assert.equal(
+    received.some((message) => JSON.stringify(message).toLowerCase().includes("don't panic")),
+    false,
+  );
+  assert.equal("homes" in snapshot.room, false);
+  assert.equal("answerDisplay" in snapshot.room, false);
+  assert.equal(originalLettersFromPlaying(snapshot.room), null);
+});
+
+test("partway through a round, only started swaps are sent, including on resume", () => {
+  const { room, host, join, clock } = setup(
+    "Ada",
+    ["Don't Panic", "Hello World", "Piece of Cake"],
+    TEST_CATALOG,
+    pairwiseScramble,
+  );
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  const started = room.snapshotFor(host.id);
+  assert.ok(started);
+  assert.equal(started.room.phase, "playing");
+  const swapCount = started.room.swapCount ?? 0;
+  assert.ok(swapCount > 2);
+  assert.deepEqual(started.room.startedSwaps ?? [], []);
+
+  clock.advance(swapPeriodMs(swapCount));
+  const live = room.snapshotFor(host.id);
+  assert.ok(live);
+  const liveSwaps = live.room.startedSwaps ?? [];
+  assert.ok(liveSwaps.length > 0);
+  assert.ok(liveSwaps.length < swapCount);
+  assert.equal("homes" in live.room, false);
+  assert.equal(
+    liveSwaps.every((swap, index) => swap.index === index),
+    true,
+  );
+
+  room.onDisconnect("p2");
+  assert.equal(room.onReconnect("p2").ok, true);
+  const resumed = room.snapshotFor("p2");
+  assert.ok(resumed);
+  assert.deepEqual(resumed.room.startedSwaps, liveSwaps);
+  assert.equal(resumed.room.swapCount, swapCount);
+  assert.equal("homes" in resumed.room, false);
+});
+
 test("playing snapshot has no answer field", () => {
   const { room, host, join } = setup();
   join("p2", "Blair");
@@ -397,8 +501,10 @@ test("playing snapshot has no answer field", () => {
   assert.equal(snapshot.room.roundIndex, 1);
   assert.ok(snapshot.room.letters);
   assert.ok(snapshot.room.slots);
-  assert.ok(snapshot.room.homes);
-  assert.equal(snapshot.room.homes?.length, snapshot.room.letters?.length);
+  assert.equal("homes" in snapshot.room, false);
+  assert.equal(typeof snapshot.room.swapCount, "number");
+  assert.ok(snapshot.room.startedSwaps);
+  assert.ok(snapshot.room.correctTiles);
   assert.equal("answer" in snapshot.room, false);
   assert.equal("answerDisplay" in snapshot.room, false);
   assert.equal("solvedAt" in snapshot.room, false);
@@ -834,6 +940,22 @@ test("exhausted reveal immediately displays the solved arrangement", () => {
     revealed.map((tile) => [tile.id, tile.x, tile.y]),
     finished.map((tile) => [tile.id, tile.x, tile.y]),
   );
+});
+
+test("swap announcements do not reset idle expiry", () => {
+  const { room, host, join, clock, isExpired } = setup(
+    "Ada",
+    ["Don't Panic", "Hello World", "Piece of Cake"],
+    TEST_CATALOG,
+    pairwiseScramble,
+  );
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  clock.advance(IDLE_ROOM_MS - 1);
+  assert.equal(isExpired(), false);
+  assert.equal(room.getPhase(), "playing");
+  clock.advance(1);
+  assert.equal(isExpired(), true);
 });
 
 test("idle lobby expires after 10 minutes and activity resets the timer", () => {

@@ -30,7 +30,9 @@ export function App() {
   const [contentMode, setContentMode] = useState<ContentMode>("random");
   const [categoryId, setCategoryId] = useState("");
   const settingsSeedRef = useRef<string | null>(null);
+  const snapshotRef = useRef<RoomSnapshot | null>(null);
   codeRef.current = code;
+  snapshotRef.current = snapshot;
 
   useEffect(() => {
     const client = createAppClient({
@@ -48,6 +50,7 @@ export function App() {
         setStatus,
         setCode,
         codeRef,
+        snapshotRef,
         settingsSeedRef,
       },
     });
@@ -408,6 +411,9 @@ function Game({
           letters={snapshot.room.letters ?? []}
           slots={snapshot.room.slots ?? []}
           homes={snapshot.room.homes ?? []}
+          swapCount={snapshot.room.swapCount ?? 0}
+          startedSwaps={snapshot.room.startedSwaps ?? []}
+          correctTiles={snapshot.room.correctTiles ?? []}
           motionStartedAt={snapshot.room.motionStartedAt ?? snapshot.serverNow}
           solvedAt={snapshot.room.solvedAt ?? null}
           serverNow={snapshot.serverNow}

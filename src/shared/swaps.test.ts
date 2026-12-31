@@ -15,6 +15,7 @@ import {
   disjointPairs,
   identityOccupant,
   letterTiles,
+  letterTilesFromMotion,
   mulberry32,
   swapClock,
   swapMoveMs,
@@ -328,6 +329,58 @@ test("a reveal immediately solves and freezes the entire board", () => {
     return tile?.char;
   });
   assert.deepEqual(revealedOrder, ["g", "a", "m", "e"]);
+});
+
+test("a late swap animates from its starting tiles and finishes on schedule", () => {
+  const { slots } = layoutAnswer("ab");
+  const swaps: Swap[] = [{ a: 0, b: 1 }];
+  const start = 0;
+  const moveMs = swapMoveMs(1);
+  const receivedAt = start + moveMs / 2;
+  const atArrival = letterTilesFromMotion({
+    slots,
+    letters: ["b", "a"],
+    swapCount: 1,
+    startedSwaps: swaps,
+    correctTiles: [],
+    now: receivedAt,
+    motionStartedAt: start,
+    receivedAt: new Map([[0, receivedAt]]),
+  });
+  const origin = letterTilesFromMotion({
+    slots,
+    letters: ["b", "a"],
+    swapCount: 1,
+    startedSwaps: [],
+    correctTiles: [],
+    now: receivedAt,
+    motionStartedAt: start,
+  });
+  assert.deepEqual(atArrival.map(tileKey), origin.map(tileKey));
+  assert.equal(atArrival.every((tile) => tile.moving !== true), true);
+
+  const done = letterTilesFromMotion({
+    slots,
+    letters: ["b", "a"],
+    swapCount: 1,
+    startedSwaps: swaps,
+    correctTiles: [],
+    now: start + moveMs,
+    motionStartedAt: start,
+    receivedAt: new Map([[0, receivedAt]]),
+  });
+  const scheduled = letterTilesFromMotion({
+    slots,
+    letters: ["b", "a"],
+    swapCount: 1,
+    startedSwaps: swaps,
+    correctTiles: [],
+    now: start + moveMs,
+    motionStartedAt: start,
+  });
+  assert.deepEqual(done.map(tileKey), scheduled.map(tileKey));
+  assert.equal(done.every((tile) => tile.moving !== true), true);
+  assert.notDeepEqual(done.map(tileKey), atArrival.map(tileKey));
 });
 
 test("moving letters are not green until the swap completes", () => {

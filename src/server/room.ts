@@ -17,6 +17,7 @@ import {
   scrambleRound,
   type BoardSlot,
 } from "../shared/layout.js";
+import { disjointPairs, shuffleSwaps, swapPeriodMs, type Swap } from "../shared/swaps.js";
 import { normalizeAnswer, parseNickname } from "../shared/normalize.js";
 import type {
   ContentMode,
@@ -107,6 +108,9 @@ export class Room {
   private letters: string[] = [];
   private homes: number[] = [];
   private slots: BoardSlot[] = [];
+  private swaps: Swap[] = [];
+  private startedSwapCount = 0;
+  private readonly swapCancels: (() => void)[] = [];
   private usedPromptIds: string[] = [];
   private winnerPlayerId: string | null = null;
   private revealReason: RevealReason | null = null;
@@ -348,8 +352,17 @@ export class Room {
         room.skipUnlockedAt = this.motionStartedAt + MOTION_MS;
       }
       room.letters = this.letters;
-      room.homes = this.homes;
       room.slots = this.slots;
+      room.swapCount = this.swaps.length;
+      room.startedSwaps = this.swaps
+        .slice(0, this.startedSwapCount)
+        .map((swap, index) => ({ index, a: swap.a, b: swap.b }));
+      room.correctTiles = this.homes.flatMap((home, tileId) =>
+        home === tileId ? [tileId] : [],
+      );
+      if (this.phase === "revealing") {
+        room.homes = this.homes;
+      }
       if (this.solvedAt !== null) {
         room.solvedAt = this.solvedAt;
       }
@@ -424,6 +437,7 @@ export class Room {
     this.winnerPlayerId = null;
     this.revealReason = null;
     this.clearRevealTimer();
+    this.clearSwapTimers();
     const prompt = this.takePrompt();
     this.answerDisplay = prompt.answerDisplay;
     const layout = layoutAnswer(prompt.answerDisplay);
@@ -436,15 +450,20 @@ export class Room {
       this.letters = scrambled.letters;
       this.homes = scrambled.homes;
     }
+    this.swaps = shuffleSwaps(disjointPairs(this.homes), () => Math.random());
+    this.startedSwapCount = 0;
     this.roundGuesses.clear();
     for (const player of this.competitors()) {
       this.roundGuesses.set(player.id, "unused");
     }
     this.touch();
     this.publish();
+    this.scheduleSwapAnnouncements();
   }
 
   private beginReveal(reason: RevealReason, winnerId: string | null): void {
+    this.clearSwapTimers();
+    this.startedSwapCount = this.swaps.length;
     this.phase = "revealing";
     this.revealStartedAt = this.clock.now();
     this.revealReason = reason;
@@ -675,12 +694,56 @@ export class Room {
     }
   }
 
+  private clearSwapTimers(): void {
+    for (const cancel of this.swapCancels) {
+      cancel();
+    }
+    this.swapCancels.length = 0;
+  }
+
+  private scheduleSwapAnnouncements(): void {
+    this.clearSwapTimers();
+    const count = this.swaps.length;
+    if (count === 0) {
+      return;
+    }
+    const period = swapPeriodMs(count);
+    for (let index = 0; index < count; index += 1) {
+      const cancel = this.clock.setTimeout(() => {
+        this.announceSwap(index);
+      }, index * period);
+      this.swapCancels.push(cancel);
+    }
+  }
+
+  private announceSwap(index: number): void {
+    if (this.expired || this.phase !== "playing" || index !== this.startedSwapCount) {
+      return;
+    }
+    const swap = this.swaps[index];
+    if (!swap) {
+      return;
+    }
+    this.startedSwapCount = index + 1;
+    const message = {
+      type: "swap_started" as const,
+      index,
+      a: swap.a,
+      b: swap.b,
+      serverNow: this.clock.now(),
+    };
+    for (const player of this.players.values()) {
+      this.emitTo(player.id, message);
+    }
+  }
+
   private expire(): void {
     if (this.expired) {
       return;
     }
     this.expired = true;
     this.clearRevealTimer();
+    this.clearSwapTimers();
     this.clearIdleTimer();
     for (const player of this.players.values()) {
       this.emitTo(player.id, { type: "room_ended" });
