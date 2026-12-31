@@ -195,3 +195,49 @@ test("failed auto-resume shows an expired-spot screen and Back to home restores 
   assert.ok(sentTypes(sockets[2]!).includes("join_room"));
   client.stop();
 });
+
+test("auto-resume only happens when this tab was already in a room", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { client, sockets, sessions, codeRef, state } = setupApp();
+  sessions.set("ABCD", { token: "saved", playerId: "p1", code: "ABCD" });
+  codeRef.current = "ABCD";
+  state.code = "ABCD";
+
+  client.start();
+  sockets[0]!.open();
+  assert.deepEqual(
+    sentTypes(sockets[0]!).filter((type) => type === "resume"),
+    [],
+    "typing a saved code must not resume until Join",
+  );
+
+  sockets[0]!.close();
+  t.mock.timers.tick(500);
+  sockets[1]!.open();
+  assert.deepEqual(
+    sentTypes(sockets[1]!).filter((type) => type === "resume"),
+    [],
+    "a drop on the home screen must not resume the typed code",
+  );
+
+  client.joinRoom("ABCD", "Ada");
+  assert.deepEqual(sentTypes(sockets[1]!).filter((type) => type === "resume"), ["resume"]);
+  sockets[1]!.receive({
+    type: "session_granted",
+    playerId: "p1",
+    token: "saved",
+    code: "ABCD",
+  });
+  sockets[1]!.receive(snapshot());
+
+  sessions.set("WXYZ", { token: "other", playerId: "p2", code: "WXYZ" });
+  codeRef.current = "WXYZ";
+  sockets[1]!.close();
+  t.mock.timers.tick(500);
+  sockets[2]!.open();
+  const resumes = sockets[2]!.sent
+    .map((entry) => JSON.parse(entry) as { type: string; token?: string })
+    .filter((entry) => entry.type === "resume");
+  assert.deepEqual(resumes, [{ type: "resume", token: "saved" }]);
+  client.stop();
+});

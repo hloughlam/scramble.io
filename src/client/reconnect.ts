@@ -43,6 +43,16 @@ export function storedResumeToken(
   return load(code)?.token ?? null;
 }
 
+export function autoResumeToken(
+  activeRoomCode: string | null,
+  load: (code: string) => { token: string } | null,
+): string | null {
+  if (!activeRoomCode) {
+    return null;
+  }
+  return storedResumeToken(activeRoomCode, load);
+}
+
 export function createSocketController(options: {
   connect: () => ClientSocket;
   startPingInterval: (socket: ClientSocket) => () => void;

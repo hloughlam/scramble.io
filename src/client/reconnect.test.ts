@@ -4,6 +4,7 @@ import type { ServerMessage } from "../shared/protocol.js";
 import {
   RECONNECT_BASE_MS,
   RECONNECT_MAX_MS,
+  autoResumeToken,
   createSocketController,
   reconnectDelayMs,
   shouldReconnect,
@@ -54,6 +55,13 @@ test("storedResumeToken is absent without a code or session", () => {
   assert.equal(storedResumeToken("", () => ({ token: "t" })), null);
   assert.equal(storedResumeToken("ABCD", () => null), null);
   assert.equal(storedResumeToken("ABCD", () => ({ token: "t" })), "t");
+});
+
+test("autoResumeToken requires an active room, not a typed code", () => {
+  const load = (code: string) => (code === "ABCD" ? { token: "t" } : null);
+  assert.equal(autoResumeToken(null, load), null);
+  assert.equal(autoResumeToken("", load), null);
+  assert.equal(autoResumeToken("ABCD", load), "t");
 });
 
 test("a closed socket reconnects after backoff and stops the old ping", (t) => {

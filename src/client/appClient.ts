@@ -1,8 +1,8 @@
 import type { ContentMode, RoomSnapshot, ServerMessage } from "../shared/protocol.js";
 import {
+  autoResumeToken,
   createSocketController,
   shouldReconnect,
-  storedResumeToken,
   terminalStopReason,
 } from "./reconnect.js";
 import type { ClientSocket } from "./ws.js";
@@ -52,6 +52,7 @@ export function createAppClient(options: {
 }): AppClient {
   const haltRef = { current: null as string | null };
   const autoResumeRef = { current: false };
+  const activeRoomRef = { current: null as string | null };
   const socketRef = { current: null as ClientSocket | null };
   let liveSocket: ClientSocket | null = null;
   let status: SocketStatus = "connecting";
@@ -72,6 +73,7 @@ export function createAppClient(options: {
           setStatus,
           haltRef,
           autoResumeRef,
+          activeRoomRef,
           stopController: () => controller.stop(),
           saveSession: options.saveSession,
           clearSession: options.clearSession,
@@ -97,7 +99,7 @@ export function createAppClient(options: {
     onOpen: (socket) => {
       socketRef.current = socket;
       setStatus("open");
-      const token = storedResumeToken(options.handlers.codeRef.current, options.loadSession);
+      const token = autoResumeToken(activeRoomRef.current, options.loadSession);
       if (token) {
         autoResumeRef.current = true;
         sendJson(socket, { type: "resume", token });
@@ -111,6 +113,7 @@ export function createAppClient(options: {
     goHome: () => {
       haltRef.current = null;
       autoResumeRef.current = false;
+      activeRoomRef.current = null;
       options.handlers.codeRef.current = "";
       options.handlers.settingsSeedRef.current = null;
       options.handlers.setSnapshot(null);
@@ -157,6 +160,7 @@ export function applyMessage(
   handlers: AppClientHandlers & {
     haltRef: { current: string | null };
     autoResumeRef: { current: boolean };
+    activeRoomRef: { current: string | null };
     stopController: () => void;
     saveSession: (session: { token: string; playerId: string; code: string }) => void;
     clearSession: (code: string) => void;
@@ -170,6 +174,7 @@ export function applyMessage(
         handlers.clearSession(handlers.codeRef.current);
         if (stopReason === "resume_failed") {
           handlers.haltRef.current = "resume_failed";
+          handlers.activeRoomRef.current = null;
           handlers.setStatus("resume_failed");
           handlers.stopController();
         }
@@ -182,11 +187,13 @@ export function applyMessage(
         playerId: message.playerId,
         code: message.code,
       });
+      handlers.activeRoomRef.current = message.code;
       handlers.setCode(message.code);
       handlers.setError(null);
       handlers.autoResumeRef.current = false;
       break;
     case "room_snapshot": {
+      handlers.activeRoomRef.current = message.room.code;
       handlers.setSnapshot(message);
       const youAreHost = message.room.players.some(
         (player) => player.playerId === message.you.playerId && player.isHost,
@@ -219,6 +226,7 @@ export function applyMessage(
       if (handlers.codeRef.current.trim()) {
         handlers.clearSession(handlers.codeRef.current);
       }
+      handlers.activeRoomRef.current = null;
       handlers.haltRef.current = "ended";
       handlers.setStatus("ended");
       handlers.stopController();
