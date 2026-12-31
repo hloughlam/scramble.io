@@ -3,6 +3,7 @@ import type { ClientSocket } from "./ws.js";
 
 export const RECONNECT_BASE_MS = 500;
 export const RECONNECT_MAX_MS = 8_000;
+export const CONNECT_TIMEOUT_MS = 10_000;
 
 export function reconnectDelayMs(
   attempt: number,
@@ -95,6 +96,7 @@ export function createSocketController(options: {
     if (stopped || !socket) {
       return;
     }
+    clearTimer();
     attempt = 0;
     options.onOpen(socket);
   }
@@ -103,6 +105,7 @@ export function createSocketController(options: {
     if (stopped) {
       return;
     }
+    clearTimer();
     if (stopPing) {
       stopPing();
       stopPing = null;
@@ -119,6 +122,14 @@ export function createSocketController(options: {
       return;
     }
     scheduleReconnect(true);
+  }
+
+  function handleConnectTimeout(): void {
+    if (stopped) {
+      return;
+    }
+    detach();
+    scheduleReconnect();
   }
 
   function scheduleReconnect(immediate = false): void {
@@ -147,6 +158,10 @@ export function createSocketController(options: {
     next.addEventListener("open", handleOpen);
     next.addEventListener("close", handleClose);
     next.addEventListener("error", handleClose);
+    timer = setTimeout(() => {
+      timer = null;
+      handleConnectTimeout();
+    }, CONNECT_TIMEOUT_MS);
   }
 
   return {

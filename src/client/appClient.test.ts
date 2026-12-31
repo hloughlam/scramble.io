@@ -9,6 +9,7 @@ import {
   type AppClient,
   type SocketStatus,
 } from "./appClient.js";
+import { CONNECT_TIMEOUT_MS } from "./reconnect.js";
 import { startPingInterval } from "./ws.js";
 
 class FakeSocket extends EventTarget {
@@ -72,7 +73,7 @@ function sentTypes(socket: FakeSocket): string[] {
   return socket.sent.map((entry) => (JSON.parse(entry) as { type: string }).type);
 }
 
-function setupApp() {
+function setupApp(reconnectDelayMs: (attempt: number) => number = () => 500) {
   const sockets: FakeSocket[] = [];
   const sessions = new Map<string, Session>();
   const codeRef = { current: "" };
@@ -110,7 +111,7 @@ function setupApp() {
     clearSession: (code) => {
       sessions.delete(code.toUpperCase());
     },
-    reconnectDelayMs: () => 500,
+    reconnectDelayMs,
     handlers: {
       setError: (value) => {
         state.error = value;
@@ -277,4 +278,74 @@ test("a missing pong within 10s reconnects immediately and ignores the old socke
   t.mock.timers.tick(10_000);
   assert.equal(sockets.length, 2);
   client.stop();
+});
+
+test("a replacement socket that never opens is abandoned after 10s and retried with backoff", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { client, sockets, state } = setupApp();
+  enterRoom(client, sockets);
+  sockets[0]!.close();
+  t.mock.timers.tick(500);
+  assert.equal(sockets.length, 2);
+  assert.equal(state.status, "connecting");
+  assert.equal(sockets[1]!.readyState, WebSocket.CONNECTING);
+
+  t.mock.timers.tick(CONNECT_TIMEOUT_MS - 1);
+  assert.equal(sockets.length, 2, "must not abandon before 10s");
+  t.mock.timers.tick(1);
+  assert.ok(sockets[1]!.closed >= 1);
+  assert.equal(sockets.length, 2, "retry waits for backoff after a hung CONNECTING socket");
+  t.mock.timers.tick(499);
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sockets.length, 3);
+  assert.equal(state.status, "connecting");
+  assert.equal(sockets[2]!.readyState, WebSocket.CONNECTING);
+
+  sockets[1]!.open();
+  sockets[1]!.receive(snapshot("LATE"));
+  sockets[1]!.close();
+  t.mock.timers.tick(5_000);
+  assert.equal(state.snapshot?.room.code, "ABCD");
+  assert.equal(state.status, "connecting");
+  assert.equal(sockets.length, 3);
+  client.stop();
+});
+
+test("repeated hung connections keep retrying with increasing backoff", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const delays: number[] = [];
+  const { client, sockets, state } = setupApp((attempt) => {
+    delays.push(attempt);
+    return 100 * (attempt + 1);
+  });
+  client.start();
+  assert.equal(sockets.length, 1);
+  assert.equal(state.status, "connecting");
+
+  t.mock.timers.tick(CONNECT_TIMEOUT_MS);
+  assert.equal(sockets.length, 1);
+  t.mock.timers.tick(99);
+  assert.equal(sockets.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(sockets.length, 2);
+
+  t.mock.timers.tick(CONNECT_TIMEOUT_MS);
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(199);
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(1);
+  assert.equal(sockets.length, 3);
+  assert.deepEqual(delays, [0, 1]);
+  client.stop();
+});
+
+test("stop() cancels a hung CONNECTING watchdog so no later retry runs", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { client, sockets } = setupApp();
+  client.start();
+  assert.equal(sockets.length, 1);
+  client.stop();
+  t.mock.timers.tick(60_000);
+  assert.equal(sockets.length, 1);
 });
