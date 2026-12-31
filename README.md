@@ -35,6 +35,10 @@ Keep `auto_stop_machines = "off"` and `min_machines_running = 1` so WebSocket co
 
 In development, Vite runs on port 5173 and proxies `/health` and `/ws` to the Node server.
 
+## WebSocket limits
+
+Incoming messages are capped at 4 KB (`maxPayload`). A malformed frame or oversized message closes only that connection. If the socket belonged to a player, they go through the normal 45s disconnect grace and can resume. Socket errors are logged in one line with the `ws` error code, never the payload or session token.
+
 ## Disconnect after 45 seconds
 
 - **Lobby competitor:** removed. Seat and nickname are released. The session token cannot resume; they must join again.
