@@ -58,4 +58,12 @@ Rooms with no join, settings, start, guess, skip, or resume activity expire afte
 
 Reconnect at or after 45 seconds is judged from `disconnectedAt`, not from whether the timer callback has run. Lobby competitors and playing spectators are dropped and `resume` fails; playing competitors may still late-resume. Dropping a player cancels the pending grace timer so it cannot remove them twice.
 
+## Client reconnect
+
+When `/ws` drops, the client opens one new socket after a jittered backoff (500ms doubling, cap 8s) and stops the old ping interval first. It auto-resumes only if this tab was already in a room. Typing a saved room code on the home screen does not resume until you click Join; Join with a saved session still sends `resume`.
+
+If automatic resume fails because the room ended or the seat expired, the client shows that and a Back to home button. Home clears the old room, opens a fresh socket without a page refresh, and Create and Join work again.
+
+Clients ping every 30 seconds. If no `pong` arrives within 10 seconds, the client shows Reconnecting… and opens a new socket immediately, without waiting for the old socket’s close event. If a socket stays CONNECTING for 10 seconds, including the first connection, it is abandoned and retried with the same backoff. Late events from the old socket are ignored. The connect timer is cleared on open, close, error, stop, and restart.
+
 Room mutations are synchronous methods on a single-threaded event loop. WebSocket handlers and grace timers cannot interleave inside a method, so an explicit per-room FIFO queue is not used. If a mutation later `await`s, enqueue both intents and timer callbacks on one per-room promise chain.
