@@ -4,26 +4,22 @@ import {
   MIN_COMPETITORS,
   MIN_ROUNDS,
 } from "../shared/constants.js";
-import type {
-  ContentMode,
-  RoomSnapshot,
-  ServerMessage,
-} from "../shared/protocol.js";
+import type { ContentMode, RoomSnapshot } from "../shared/protocol.js";
 import { displayBoardText } from "../shared/layout.js";
 import { MotionBoard } from "./board/Board.js";
 import {
-  createSocketController,
-  shouldReconnect,
-  storedResumeToken,
-  terminalStopReason,
-} from "./reconnect.js";
+  BACK_TO_HOME_LABEL,
+  RESUME_FAILED_BODY,
+  RESUME_FAILED_TITLE,
+  createAppClient,
+  type AppClient,
+  type SocketStatus,
+} from "./appClient.js";
 import { clearSession, loadSession, saveSession } from "./session.js";
 import { connect, send, startPingInterval } from "./ws.js";
 
-type SocketStatus = "connecting" | "open" | "replaced" | "ended" | "closed";
-
 export function App() {
-  const socketRef = useRef<WebSocket | null>(null);
+  const clientRef = useRef<AppClient | null>(null);
   const codeRef = useRef("");
   const [status, setStatus] = useState<SocketStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -34,83 +30,45 @@ export function App() {
   const [contentMode, setContentMode] = useState<ContentMode>("random");
   const [categoryId, setCategoryId] = useState("");
   const settingsSeedRef = useRef<string | null>(null);
-  const haltRef = useRef<string | null>(null);
-  const autoResumeRef = useRef(false);
-  const stopControllerRef = useRef(() => {});
   codeRef.current = code;
 
   useEffect(() => {
-    const controller = createSocketController({
-      connect: () =>
-        connect((message) => {
-          applyMessage(message, {
-            setError,
-            setSnapshot,
-            setRoundCount,
-            setContentMode,
-            setCategoryId,
-            setStatus,
-            setCode,
-            codeRef,
-            settingsSeedRef,
-            haltRef,
-            autoResumeRef,
-            stopController: () => stopControllerRef.current(),
-          });
-        }),
+    const client = createAppClient({
+      connect,
       startPingInterval,
-      shouldReconnect: () => shouldReconnect(haltRef.current),
-      onConnecting: () => {
-        setStatus((current) =>
-          current === "replaced" || current === "ended" || current === "closed"
-            ? current
-            : "connecting",
-        );
-      },
-      onOpen: (socket) => {
-        socketRef.current = socket as WebSocket;
-        setStatus("open");
-        const token = storedResumeToken(codeRef.current, loadSession);
-        if (token) {
-          autoResumeRef.current = true;
-          send(socket, { type: "resume", token });
-        }
+      loadSession,
+      saveSession,
+      clearSession,
+      handlers: {
+        setError,
+        setSnapshot,
+        setRoundCount,
+        setContentMode,
+        setCategoryId,
+        setStatus,
+        setCode,
+        codeRef,
+        settingsSeedRef,
       },
     });
-    stopControllerRef.current = () => controller.stop();
-    controller.start();
+    clientRef.current = client;
+    client.start();
     return () => {
-      controller.stop();
-      socketRef.current = null;
+      client.stop();
+      clientRef.current = null;
     };
   }, []);
 
   function onCreate(): void {
-    const current = socketRef.current;
-    if (!current) {
-      return;
-    }
-    setError(null);
-    send(current, { type: "create_room", nickname });
+    clientRef.current?.createRoom(nickname);
   }
 
   function onJoin(): void {
-    const current = socketRef.current;
-    if (!current) {
-      return;
-    }
-    setError(null);
-    const stored = loadSession(code);
-    if (stored) {
-      autoResumeRef.current = false;
-      send(current, { type: "resume", token: stored.token });
-      return;
-    }
-    send(current, { type: "join_room", code, nickname });
+    clientRef.current?.joinRoom(code, nickname);
   }
 
   function onStart(): void {
-    const current = socketRef.current;
+    const current = clientRef.current?.getSocket();
     if (current) {
       send(current, {
         type: "start_game",
@@ -122,7 +80,7 @@ export function App() {
   }
 
   function onSaveSettings(): void {
-    const current = socketRef.current;
+    const current = clientRef.current?.getSocket();
     if (current) {
       send(current, {
         type: "update_settings",
@@ -134,14 +92,14 @@ export function App() {
   }
 
   function onGuess(text: string): void {
-    const current = socketRef.current;
+    const current = clientRef.current?.getSocket();
     if (current) {
       send(current, { type: "submit_guess", text });
     }
   }
 
   function onSkip(): void {
-    const current = socketRef.current;
+    const current = clientRef.current?.getSocket();
     if (current) {
       send(current, { type: "skip_round" });
     }
@@ -172,6 +130,21 @@ export function App() {
     return (
       <Shell title="Disconnected">
         <p className="text-sm text-zinc-600">Refresh the page to reconnect.</p>
+      </Shell>
+    );
+  }
+
+  if (status === "resume_failed") {
+    return (
+      <Shell title={RESUME_FAILED_TITLE}>
+        <p className="text-sm text-zinc-600">{RESUME_FAILED_BODY}</p>
+        <button
+          className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white"
+          type="button"
+          onClick={() => clientRef.current?.goHome()}
+        >
+          {BACK_TO_HOME_LABEL}
+        </button>
       </Shell>
     );
   }
@@ -248,89 +221,6 @@ export function App() {
       </div>
     </Shell>
   );
-}
-
-function applyMessage(
-  message: ServerMessage,
-  handlers: {
-    setError: (value: string | null) => void;
-    setSnapshot: (value: RoomSnapshot) => void;
-    setRoundCount: (value: number) => void;
-    setContentMode: (value: ContentMode) => void;
-    setCategoryId: (value: string) => void;
-    setStatus: (value: SocketStatus) => void;
-    setCode: (value: string) => void;
-    codeRef: { current: string };
-    settingsSeedRef: { current: string | null };
-    haltRef: { current: string | null };
-    autoResumeRef: { current: boolean };
-    stopController: () => void;
-  },
-): void {
-  const stopReason = terminalStopReason(message, handlers.autoResumeRef.current);
-  switch (message.type) {
-    case "error":
-      handlers.setError(message.message);
-      if (message.code === "resume_failed" && handlers.codeRef.current.trim()) {
-        clearSession(handlers.codeRef.current);
-        if (stopReason === "resume_failed") {
-          handlers.haltRef.current = "resume_failed";
-          handlers.setStatus("closed");
-          handlers.stopController();
-        }
-      }
-      handlers.autoResumeRef.current = false;
-      break;
-    case "session_granted":
-      saveSession({
-        token: message.token,
-        playerId: message.playerId,
-        code: message.code,
-      });
-      handlers.setCode(message.code);
-      handlers.setError(null);
-      handlers.autoResumeRef.current = false;
-      break;
-    case "room_snapshot": {
-      handlers.setSnapshot(message);
-      const youAreHost = message.room.players.some(
-        (player) => player.playerId === message.you.playerId && player.isHost,
-      );
-      const seedKey = `${message.room.code}:${message.you.playerId}`;
-      const keepLocalLobbyForm =
-        message.room.phase === "lobby" &&
-        youAreHost &&
-        handlers.settingsSeedRef.current === seedKey;
-      if (!keepLocalLobbyForm) {
-        handlers.setRoundCount(message.room.roundCount);
-        handlers.setContentMode(message.room.contentMode);
-        handlers.setCategoryId(message.room.categoryId ?? "");
-        if (message.room.phase === "lobby" && youAreHost) {
-          handlers.settingsSeedRef.current = seedKey;
-        }
-      }
-      handlers.setError(null);
-      handlers.autoResumeRef.current = false;
-      break;
-    }
-    case "session_replaced":
-      handlers.haltRef.current = "replaced";
-      handlers.setStatus("replaced");
-      handlers.stopController();
-      break;
-    case "server_restarting":
-      break;
-    case "room_ended":
-      if (handlers.codeRef.current.trim()) {
-        clearSession(handlers.codeRef.current);
-      }
-      handlers.haltRef.current = "ended";
-      handlers.setStatus("ended");
-      handlers.stopController();
-      break;
-    default:
-      break;
-  }
 }
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {

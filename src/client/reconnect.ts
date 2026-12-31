@@ -50,7 +50,7 @@ export function createSocketController(options: {
   shouldReconnect: () => boolean;
   onOpen: (socket: ClientSocket) => void;
   onConnecting?: () => void;
-}): { start: () => void; stop: () => void } {
+}): { start: () => void; stop: () => void; restart: () => void } {
   const delayMs = options.reconnectDelayMs ?? reconnectDelayMs;
   let stopped = false;
   let attempt = 0;
@@ -135,6 +135,12 @@ export function createSocketController(options: {
       stopped = true;
       clearTimer();
       detach();
+    },
+    restart() {
+      stopped = false;
+      attempt = 0;
+      clearTimer();
+      open();
     },
   };
 }
