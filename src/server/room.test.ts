@@ -6,6 +6,7 @@ import {
   MOTION_MS,
   REVEAL_MS,
 } from "../shared/constants.js";
+import { scrambleRound } from "../shared/layout.js";
 import { letterTiles } from "../shared/swaps.js";
 import type { ServerMessage } from "../shared/protocol.js";
 import { createFakeClock } from "./clock.js";
@@ -384,6 +385,49 @@ test("spectators cannot become host", () => {
   room.onDisconnect("p2");
   clock.advance(DISCONNECT_GRACE_MS);
   assert.notEqual(room.getHostPlayerId(), "s1");
+});
+
+test("a playing snapshot does not contain lowercase letters", () => {
+  const { room, host, join } = setup();
+  join("p2", "Blair");
+  assert.equal(room.startGame(host.id).ok, true);
+  const snapshot = room.snapshotFor(host.id);
+  assert.ok(snapshot);
+  assert.equal(snapshot.room.phase, "playing");
+  const letters = snapshot.room.letters ?? [];
+  assert.ok(letters.length > 0);
+  assert.equal(
+    letters.some((letter) => letter !== letter.toLocaleUpperCase("en")),
+    false,
+    `playing letters leaked case: ${letters.join("")}`,
+  );
+  assert.equal("answerDisplay" in snapshot.room, false);
+});
+
+test("mixed-case duplicates are the same letter and are not swapped", () => {
+  const clock = createFakeClock(10_000);
+  const hostResult = createHostPlayer("host", "Ada", clock.now());
+  assert.equal(hostResult.ok, true);
+  if (!hostResult.ok) {
+    throw new Error("expected host");
+  }
+  const room = new Room("room-1", "ABCD", hostResult.value, {
+    clock,
+    emitTo: () => {},
+    onExpire: () => {},
+    onPlayerRemoved: () => {},
+    catalog: TEST_CATALOG,
+    nextPrompt: () => ({ id: "tt", answerDisplay: "Tt" }),
+    shuffleLetters: (letters) => scrambleRound(letters, () => 0).letters,
+  });
+  assert.equal(room.join("p2", "Blair").ok, true);
+  assert.equal(room.startGame(hostResult.value.id).ok, true);
+  const snapshot = room.snapshotFor(hostResult.value.id);
+  assert.deepEqual(snapshot?.room.letters, ["T", "T"]);
+  assert.deepEqual(snapshot?.room.homes, [0, 1]);
+  clock.advance(MOTION_MS);
+  assert.equal(room.skipRound(hostResult.value.id).ok, true);
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.answerDisplay, "Tt");
 });
 
 test("playing snapshot has no answer field", () => {
@@ -803,17 +847,17 @@ test("category mode samples only that category and resets after exhaustion", () 
     true,
   );
   assert.equal(room.startGame(hostResult.value.id).ok, true);
-  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "Toothbrush");
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "TOOTHBRUSH");
   clock.advance(MOTION_MS);
   assert.equal(room.skipRound(hostResult.value.id).ok, true);
   assert.equal(room.snapshotFor(hostResult.value.id)?.room.answerDisplay, "Toothbrush");
   clock.advance(REVEAL_MS);
-  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "SoapDish");
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "SOAPDISH");
   clock.advance(MOTION_MS);
   assert.equal(room.skipRound(hostResult.value.id).ok, true);
   assert.equal(room.snapshotFor(hostResult.value.id)?.room.answerDisplay, "Soap Dish");
   clock.advance(REVEAL_MS);
-  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "Toothbrush");
+  assert.equal(room.snapshotFor(hostResult.value.id)?.room.letters?.join(""), "TOOTHBRUSH");
 });
 
 test("exhausted reveal immediately displays the solved arrangement", () => {

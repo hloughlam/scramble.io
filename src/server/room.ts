@@ -13,6 +13,7 @@ import {
 } from "../shared/constants.js";
 import {
   assignHomes,
+  displayBoardText,
   layoutAnswer,
   scrambleRound,
   type BoardSlot,
@@ -428,11 +429,12 @@ export class Room {
     this.answerDisplay = prompt.answerDisplay;
     const layout = layoutAnswer(prompt.answerDisplay);
     this.slots = layout.slots;
+    const letters = layout.letters.map((letter) => displayBoardText(letter));
     if (this.shuffleLetters) {
-      this.letters = this.shuffleLetters(layout.letters);
-      this.homes = assignHomes(layout.letters, this.letters);
+      this.letters = this.shuffleLetters(letters);
+      this.homes = assignHomes(letters, this.letters);
     } else {
-      const scrambled = scrambleRound(layout.letters);
+      const scrambled = scrambleRound(letters);
       this.letters = scrambled.letters;
       this.homes = scrambled.homes;
     }
