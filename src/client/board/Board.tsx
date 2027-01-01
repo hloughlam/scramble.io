@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BOARD_CELL_SIZE, MOTION_MS } from "../../shared/constants.js";
 import {
   boardPixelSize,
@@ -7,12 +7,19 @@ import {
   gridFromSlots,
   type BoardSlot,
 } from "../../shared/layout.js";
-import { letterTiles } from "../../shared/swaps.js";
+import {
+  letterTiles,
+  letterTilesFromMotion,
+  type Swap,
+} from "../../shared/swaps.js";
 
 export function MotionBoard({
   letters,
   slots,
   homes,
+  swapCount,
+  startedSwaps,
+  correctTiles,
   motionStartedAt,
   solvedAt,
   serverNow,
@@ -20,14 +27,32 @@ export function MotionBoard({
   letters: string[];
   slots: BoardSlot[];
   homes: number[];
+  swapCount: number;
+  startedSwaps: readonly { index: number; a: number; b: number }[];
+  correctTiles: readonly number[];
   motionStartedAt: number;
   solvedAt: number | null;
   serverNow: number;
 }) {
   const now = useMotionNow(motionStartedAt, serverNow, solvedAt);
+  const receivedAt = useLiveSwapArrivals(startedSwaps, motionStartedAt, now);
   const grid = gridFromSlots(slots);
   const size = boardPixelSize(grid);
-  const tiles = letterTiles(slots, letters, homes, now, motionStartedAt, solvedAt);
+  const swaps: Swap[] = startedSwaps.map((swap) => ({ a: swap.a, b: swap.b }));
+  const tiles =
+    homes.length > 0
+      ? letterTiles(slots, letters, homes, now, motionStartedAt, solvedAt)
+      : letterTilesFromMotion({
+          slots,
+          letters,
+          swapCount,
+          startedSwaps: swaps,
+          correctTiles,
+          now,
+          motionStartedAt,
+          solvedAt,
+          receivedAt,
+        });
   const outerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
 
@@ -108,6 +133,45 @@ export function MotionBoard({
       </div>
     </div>
   );
+}
+
+function useLiveSwapArrivals(
+  startedSwaps: readonly { index: number }[],
+  motionStartedAt: number,
+  now: number,
+): Map<number, number> {
+  const roundRef = useRef(motionStartedAt);
+  const knownRef = useRef(new Set<number>());
+  const receivedRef = useRef(new Map<number, number>());
+  const hydratedRef = useRef(false);
+  const [, setTick] = useState(0);
+
+  useLayoutEffect(() => {
+    if (roundRef.current !== motionStartedAt) {
+      roundRef.current = motionStartedAt;
+      knownRef.current = new Set();
+      receivedRef.current = new Map();
+      hydratedRef.current = false;
+    }
+    if (!hydratedRef.current) {
+      hydratedRef.current = true;
+      knownRef.current = new Set(startedSwaps.map((swap) => swap.index));
+      return;
+    }
+    let added = false;
+    for (const swap of startedSwaps) {
+      if (!knownRef.current.has(swap.index)) {
+        knownRef.current.add(swap.index);
+        receivedRef.current.set(swap.index, now);
+        added = true;
+      }
+    }
+    if (added) {
+      setTick((tick) => tick + 1);
+    }
+  }, [startedSwaps, motionStartedAt, now]);
+
+  return receivedRef.current;
 }
 
 function useMotionNow(

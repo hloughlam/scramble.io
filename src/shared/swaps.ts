@@ -131,17 +131,32 @@ export function swapClock(elapsedMs: number, swapCount: number): SwapClock {
   return { completed: index + 1, active: null };
 }
 
-export function letterTiles(
-  slots: BoardSlot[],
-  letters: string[],
-  homes: number[],
-  now: number,
-  motionStartedAt: number,
-  solvedAt: number | null = null,
-): LetterTile[] {
+export type MotionBoardInput = {
+  slots: BoardSlot[];
+  letters: string[];
+  swapCount: number;
+  startedSwaps: readonly Swap[];
+  correctTiles: readonly number[];
+  now: number;
+  motionStartedAt: number;
+  solvedAt?: number | null;
+  receivedAt?: ReadonlyMap<number, number>;
+};
+
+export function letterTilesFromMotion(input: MotionBoardInput): LetterTile[] {
+  const {
+    slots,
+    letters,
+    swapCount,
+    startedSwaps,
+    correctTiles,
+    now,
+    motionStartedAt,
+    solvedAt = null,
+    receivedAt,
+  } = input;
   const grid = gridFromSlots(slots);
   const letterCells = grid.cells.filter((cell) => cell.type === "letter");
-  const swaps = swapSequence(homes, boardSeed(letters, homes, motionStartedAt));
   const solved = solvedAt != null;
   const elapsed = solved
     ? MOTION_MS
@@ -150,13 +165,32 @@ export function letterTiles(
       : now - motionStartedAt >= MOTION_MS
         ? MOTION_MS
         : now - motionStartedAt;
-  const clock = swapClock(elapsed, swaps.length);
+  const clock = swapClock(elapsed, swapCount);
+  const completedCount = Math.min(clock.completed, startedSwaps.length);
   const occupant = applySwaps(
     identityOccupant(letters.length),
-    swaps.slice(0, clock.completed),
+    startedSwaps.slice(0, completedCount),
   );
-  const active = clock.active ? swaps[clock.active.index] : undefined;
-  const t = clock.active?.t ?? 0;
+  const activeIndex = clock.active?.index;
+  const active =
+    activeIndex !== undefined ? startedSwaps[activeIndex] : undefined;
+  const t =
+    activeIndex !== undefined && active
+      ? swapProgressT(
+          elapsed,
+          swapCount,
+          activeIndex,
+          clock.active?.t ?? 0,
+          receivedAt?.get(activeIndex),
+          motionStartedAt,
+        )
+      : 0;
+  const correctSet = new Set(correctTiles);
+  const completedTiles = new Set<number>();
+  for (const swap of startedSwaps.slice(0, completedCount)) {
+    completedTiles.add(swap.a);
+    completedTiles.add(swap.b);
+  }
 
   return letters.map((char, tileId) => {
     const fromCellIndex = occupant.indexOf(tileId);
@@ -171,8 +205,8 @@ export function letterTiles(
     const toCell = letterCells[toCellIndex] ?? fromCell;
     const from = fromCell ? cellPosition(fromCell.row, fromCell.col) : { x: 0, y: 0 };
     const to = toCell ? cellPosition(toCell.row, toCell.col) : from;
-    const home = homes[tileId] ?? tileId;
-    const correct = solved || (!swapping && fromCellIndex === home);
+    const correct =
+      solved || (!swapping && (correctSet.has(tileId) || completedTiles.has(tileId)));
     return {
       id: tileId,
       char,
@@ -181,5 +215,49 @@ export function letterTiles(
       moving: swapping && t > 0 && t < 1,
       correct,
     };
+  });
+}
+
+function swapProgressT(
+  elapsed: number,
+  swapCount: number,
+  index: number,
+  scheduledT: number,
+  receivedAt: number | undefined,
+  motionStartedAt: number,
+): number {
+  const period = swapPeriodMs(swapCount);
+  const moveMs = period * SWAP_MOVE_RATIO;
+  const scheduledStart = index * period;
+  const scheduledMoveEnd = scheduledStart + moveMs;
+  if (receivedAt != null) {
+    const receivedElapsed = receivedAt - motionStartedAt;
+    if (receivedElapsed > scheduledStart && receivedElapsed < scheduledMoveEnd) {
+      const duration = scheduledMoveEnd - receivedElapsed;
+      return easeInOutCubic((elapsed - receivedElapsed) / duration);
+    }
+  }
+  return scheduledT;
+}
+
+export function letterTiles(
+  slots: BoardSlot[],
+  letters: string[],
+  homes: number[],
+  now: number,
+  motionStartedAt: number,
+  solvedAt: number | null = null,
+): LetterTile[] {
+  const swaps = swapSequence(homes, boardSeed(letters, homes, motionStartedAt));
+  const correctTiles = homes.flatMap((home, tileId) => (home === tileId ? [tileId] : []));
+  return letterTilesFromMotion({
+    slots,
+    letters,
+    swapCount: swaps.length,
+    startedSwaps: swaps,
+    correctTiles,
+    now,
+    motionStartedAt,
+    solvedAt,
   });
 }

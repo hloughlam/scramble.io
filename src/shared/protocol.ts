@@ -60,6 +60,12 @@ export type PlayerView = {
   roundGuess: RoundGuess | null;
 };
 
+export type SwapView = {
+  index: number;
+  a: number;
+  b: number;
+};
+
 export type RoomView = {
   code: string;
   phase: RoomPhase;
@@ -76,6 +82,9 @@ export type RoomView = {
   letters?: string[];
   homes?: number[];
   slots?: BoardSlot[];
+  swapCount?: number;
+  startedSwaps?: SwapView[];
+  correctTiles?: number[];
   solvedAt?: number;
   answerDisplay?: string;
   winnerPlayerId?: string | null;
@@ -93,6 +102,14 @@ export type RoomSnapshot = {
   room: RoomView;
 };
 
+export type SwapStarted = {
+  type: "swap_started";
+  index: number;
+  a: number;
+  b: number;
+  serverNow: number;
+};
+
 export type ServerMessage =
   | { type: "connected" }
   | { type: "pong"; serverNow: number }
@@ -101,6 +118,7 @@ export type ServerMessage =
   | { type: "session_granted"; playerId: string; token: string; code: string }
   | { type: "session_replaced" }
   | { type: "error"; code: ErrorCode; message: string }
+  | SwapStarted
   | RoomSnapshot;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -182,6 +200,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return typeof value.code === "string" && typeof value.message === "string"
         ? { type: "error", code: value.code as ErrorCode, message: value.message }
         : null;
+    case "swap_started":
+      return parseSwapStarted(value);
     case "room_snapshot":
       return parseRoomSnapshot(value);
     default:
@@ -266,6 +286,25 @@ function parseRoomSnapshot(value: Record<string, unknown>): RoomSnapshot | null 
       return null;
     }
     view.homes = room.homes;
+  }
+  if (room.swapCount !== undefined) {
+    if (typeof room.swapCount !== "number") {
+      return null;
+    }
+    view.swapCount = room.swapCount;
+  }
+  if (room.startedSwaps !== undefined) {
+    const startedSwaps = parseSwapViews(room.startedSwaps);
+    if (!startedSwaps) {
+      return null;
+    }
+    view.startedSwaps = startedSwaps;
+  }
+  if (room.correctTiles !== undefined) {
+    if (!isNumberArray(room.correctTiles)) {
+      return null;
+    }
+    view.correctTiles = room.correctTiles;
   }
   if (room.slots !== undefined) {
     const slots = parseSlots(room.slots);
@@ -387,6 +426,43 @@ function parsePlayerView(value: unknown): PlayerView | null {
     score: value.score,
     roundGuess: value.roundGuess,
   };
+}
+
+function parseSwapStarted(value: Record<string, unknown>): SwapStarted | null {
+  if (
+    typeof value.index !== "number" ||
+    typeof value.a !== "number" ||
+    typeof value.b !== "number" ||
+    typeof value.serverNow !== "number"
+  ) {
+    return null;
+  }
+  return {
+    type: "swap_started",
+    index: value.index,
+    a: value.a,
+    b: value.b,
+    serverNow: value.serverNow,
+  };
+}
+
+function parseSwapViews(value: unknown): SwapView[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const swaps: SwapView[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.index !== "number" ||
+      typeof entry.a !== "number" ||
+      typeof entry.b !== "number"
+    ) {
+      return null;
+    }
+    swaps.push({ index: entry.index, a: entry.a, b: entry.b });
+  }
+  return swaps;
 }
 
 function parseSlots(value: unknown): BoardSlot[] | null {

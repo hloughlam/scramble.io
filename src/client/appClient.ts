@@ -29,6 +29,7 @@ export type AppClientHandlers = {
   setStatus: (value: SocketStatus) => void;
   setCode: (value: string) => void;
   codeRef: { current: string };
+  snapshotRef: { current: RoomSnapshot | null };
   settingsSeedRef: { current: string | null };
 };
 
@@ -115,6 +116,7 @@ export function createAppClient(options: {
       autoResumeRef.current = false;
       activeRoomRef.current = null;
       options.handlers.codeRef.current = "";
+      options.handlers.snapshotRef.current = null;
       options.handlers.settingsSeedRef.current = null;
       options.handlers.setSnapshot(null);
       options.handlers.setError(null);
@@ -192,8 +194,28 @@ export function applyMessage(
       handlers.setError(null);
       handlers.autoResumeRef.current = false;
       break;
+    case "swap_started": {
+      const current = handlers.snapshotRef.current;
+      if (!current) {
+        break;
+      }
+      const started = [...(current.room.startedSwaps ?? [])];
+      if (!started.some((swap) => swap.index === message.index)) {
+        started.push({ index: message.index, a: message.a, b: message.b });
+        started.sort((left, right) => left.index - right.index);
+      }
+      const next: RoomSnapshot = {
+        ...current,
+        serverNow: message.serverNow,
+        room: { ...current.room, startedSwaps: started },
+      };
+      handlers.snapshotRef.current = next;
+      handlers.setSnapshot(next);
+      break;
+    }
     case "room_snapshot": {
       handlers.activeRoomRef.current = message.room.code;
+      handlers.snapshotRef.current = message;
       handlers.setSnapshot(message);
       const youAreHost = message.room.players.some(
         (player) => player.playerId === message.you.playerId && player.isHost,

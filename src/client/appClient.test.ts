@@ -77,6 +77,7 @@ function setupApp(reconnectDelayMs: (attempt: number) => number = () => 500) {
   const sockets: FakeSocket[] = [];
   const sessions = new Map<string, Session>();
   const codeRef = { current: "" };
+  const snapshotRef = { current: null as RoomSnapshot | null };
   const settingsSeedRef = { current: null as string | null };
   const state = {
     status: "connecting" as SocketStatus,
@@ -117,6 +118,7 @@ function setupApp(reconnectDelayMs: (attempt: number) => number = () => 500) {
         state.error = value;
       },
       setSnapshot: (value) => {
+        snapshotRef.current = value;
         state.snapshot = value;
       },
       setRoundCount: (value) => {
@@ -136,6 +138,7 @@ function setupApp(reconnectDelayMs: (attempt: number) => number = () => 500) {
         codeRef.current = value;
       },
       codeRef,
+      snapshotRef,
       settingsSeedRef,
     },
   });
@@ -337,6 +340,29 @@ test("repeated hung connections keep retrying with increasing backoff", (t) => {
   t.mock.timers.tick(1);
   assert.equal(sockets.length, 3);
   assert.deepEqual(delays, [0, 1]);
+  client.stop();
+});
+
+test("swap_started appends a swap and does not clear a client error", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { client, sockets, state } = setupApp();
+  enterRoom(client, sockets);
+  sockets[0]!.receive({
+    type: "error",
+    code: "invalid_guess",
+    message: "Enter a guess.",
+  });
+  assert.equal(state.error, "Enter a guess.");
+  sockets[0]!.receive({
+    type: "swap_started",
+    index: 0,
+    a: 0,
+    b: 1,
+    serverNow: 4,
+  });
+  assert.equal(state.error, "Enter a guess.");
+  assert.deepEqual(state.snapshot?.room.startedSwaps, [{ index: 0, a: 0, b: 1 }]);
+  assert.equal(state.snapshot?.serverNow, 4);
   client.stop();
 });
 

@@ -100,7 +100,9 @@ test("playing snapshots keep content fields and omit the answer", () => {
           },
         ],
         letters: ["T"],
-        homes: [0],
+        swapCount: 0,
+        startedSwaps: [],
+        correctTiles: [0],
       },
     }),
   );
@@ -111,5 +113,18 @@ test("playing snapshots keep content fields and omit the answer", () => {
   }
   assert.equal(parsed.room.contentMode, "category");
   assert.equal(parsed.room.categoryId, "bathroom");
+  assert.equal(parsed.room.swapCount, 0);
+  assert.deepEqual(parsed.room.startedSwaps, []);
+  assert.deepEqual(parsed.room.correctTiles, [0]);
+  assert.equal("homes" in parsed.room, false);
   assert.equal("answerDisplay" in parsed.room, false);
+});
+
+test("swap_started is a server message", () => {
+  assert.deepEqual(
+    parseServerMessage(
+      JSON.stringify({ type: "swap_started", index: 1, a: 2, b: 5, serverNow: 9 }),
+    ),
+    { type: "swap_started", index: 1, a: 2, b: 5, serverNow: 9 },
+  );
 });
